@@ -46,7 +46,7 @@ function applyBoard(b: Board) {
   resync = false
   // loose pieces sit in front of the frames
   const order = [...b.designs.filter((d) => !d.loose), ...b.designs.filter((d) => d.loose)].map((d) => d.id)
-  set({ board: b.name, root: b.root, designs, order, loaded, comments: b.comments, items: itemsFrom(b.items || []), ...(same ? {} : { sel: { design: null, sids: [] }, hover: null, editing: null, isel: [], iedit: null }) })
+  set({ board: b.name, root: b.root, designs, order, loaded, comments: b.comments, items: itemsFrom(b.items || []), notes: b.notes || {}, archived: b.archived || [], ...(same ? {} : { sel: { design: null, sids: [] }, hover: null, editing: null, isel: [], iedit: null, notesOpen: null, using: null }), ...(s.using && !designs[s.using] ? { using: null } : {}) })
 }
 
 /** The board on screen was closed (here, in another tab or from the CLI): move to the last open one. */
@@ -97,6 +97,7 @@ export function connect(board: string, again = false) {
       if (s.iedit && s.items[s.iedit.id] && next[s.iedit.id]) next[s.iedit.id] = s.items[s.iedit.id]
       set({ items: next, isel: s.isel.filter((i) => next[i]) })
     }
+    else if (msg.type === 'notes') set({ notes: msg.notes || {} })
     else if (msg.type === 'error') toast(msg.error)
     else if (msg.type === 'ai') aiMessage(msg)
     else if (msg.type === 'closed') { current = ''; refreshBoards().then((list) => closedNow(board, list)) }
@@ -167,6 +168,10 @@ export const newDesign = (name: string, size: string) => api('/api/new', { board
 export const addBoard = (name: string, root: string) => api('/api/boards', { name, root })
 /** Put a board away: the server stops loading and watching it. Its tabs are sent a `closed` message and move on. */
 export const closeBoard = (name: string) => api('/api/boards', { close: name })
+export const saveNotes = (key: string, text: string) => api('/api/notes', { board: get().board, key, text, from: clientId })
+export const archiveSection = (section: string) => api('/api/archive', { board: get().board, section })
+export const archiveFrames = (designs: string[], items: string[] = []) => api('/api/archive', { board: get().board, designs, items })
+export const unarchive = (id: string) => api('/api/unarchive', { board: get().board, id })
 /** Bring a closed board back and show it. */
 export async function openBoard(name: string) {
   const r = await api('/api/boards', { open: name })

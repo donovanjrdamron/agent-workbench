@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Agent CLI for Studio. Designs are plain HTML files: write and edit them directly.
-// This CLI tells you what the user changed, what they asked for, and renders your work.
+// This CLI tells you what the user changed, what the user asked for, and renders your work.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,7 +15,7 @@ const HELP = `studio: the shared canvas for HTML designs. Editor: ${BASE}
 
 A board is a folder of HTML files (ads, emails, carousels). Each file is one frame on the canvas.
 You design by writing HTML exactly as usual. Saving a file updates the canvas within 2 seconds.
-the user tweaks elements by hand; their tweaks are written into your file as inline styles and text.
+The user tweaks elements by hand; the user's tweaks are written into your file as inline styles and text.
 
   studio boards                              list boards and their folders (and which are closed)
   studio board add <name> <folder>           put a folder of HTML designs on the canvas
@@ -27,11 +27,20 @@ the user tweaks elements by hand; their tweaks are written into your file as inl
   studio plan <board>                        the whole board in plain language: sections, steps in arrow order,
                                              notes on pictures/videos (with file paths), links, designs, comments.
                                              Read it before planning a task that has a board.
+                                             The same text is kept in INDEX.md in the board's folder (and, on a
+                                             permanent board, in each task folder): read that if you are in the folder.
+  studio notes <board> <design|file> [--set "text" | --from notes.md]
+                                             how to use a design or a clip (when, why, how to apply it). Kept beside
+                                             the file as <file>.md, shown behind a small i on the canvas, included in
+                                             studio plan. Without --set: print them.
+  studio archive <board> <section>           put a section away: off the canvas and not loaded. Files stay in place.
+  studio unarchive <board> <section>         put it back exactly where it was
+
 
 Before you edit a design the user has touched:
   studio changes <board> [design]            what the user changed since your last write, element by element
   studio diff <board> [design]               the same as a diff of your file
-  studio comments <board> [design] [--all]   notes they pinned on the canvas, with the element under each
+  studio comments <board> [design] [--all]   notes the user pinned on the canvas, with the element under each
   studio selection                           the element the user has selected right now, with file and line
 
 Working:
@@ -43,6 +52,9 @@ Working:
   studio reply <board> <commentId> "what you changed" [--resolve]
   studio resolve <board> <commentId>
   studio comment <board> <design> "note for the user" [--x N --y N]
+  studio ask <board> <design|-> "question" [--x N --y N]    an Approve / Deny pin (- = on the board itself, the
+                                             chat panel shows it too). The user picks, then sends the user's answers to you with
+                                             the user's comments; read them with studio comments. Use it when the user asks you to.
   studio accept <board> [design]             mark the current state as read (clears changes and diff)
 
 Safety net (every version of a design the server has seen is kept):
@@ -58,6 +70,7 @@ Shipping:
 <design> is a path inside the board or any unique part of it: "E-us-vs-them", "E-us-vs-them/index-9x16".
 Ads are exported from their .ad element. Pages without one (emails) export full length at --width.`
 
+
 async function up(ms = 800) { try { return (await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(ms) })).ok } catch { return false } }
 /** Is something already listening? A busy server is not a dead server: never start a second one. */
 async function listening() {
@@ -69,6 +82,12 @@ async function ensure() {
   if (await listening()) { // running but busy (loading a big board): wait for it
     for (let i = 0; i < 120; i++) { if (await up(1000)) return; await new Promise((r) => setTimeout(r, 500)) }
     throw new Error('the server is running but not answering. Check ' + path.join(os.tmpdir(), 'studio.log'))
+  }
+  // normally a launchd service (com.local.studio) keeps it running: ask it to start rather than starting a copy by hand
+  if (!process.env.STUDIO_PORT && fs.existsSync(path.join(os.homedir(), 'Library/LaunchAgents/com.local.studio.plist'))) {
+    spawn('launchctl', ['kickstart', `gui/${process.getuid()}/com.local.studio`], { stdio: 'ignore' })
+    for (let i = 0; i < 120; i++) { await new Promise((r) => setTimeout(r, 250)); if (await up()) return }
+    throw new Error('Studio did not start. Log: ~/Library/Application Support/Studio/server.log')
   }
   const log = path.join(os.tmpdir(), 'studio.log')
   const out = fs.openSync(log, 'a')
@@ -132,6 +151,18 @@ async function main() {
       return
     }
     case 'plan': return process.stdout.write(await call('GET', `/api/plan?${q({ board: need(board, 'board') })}`))
+    case 'notes': {
+      const target = need(pos[1], 'design or file')
+      if (flags.set !== undefined || flags.from) {
+        const t = flags.from ? fs.readFileSync(path.resolve(String(flags.from)), 'utf8') : flags.set === true ? '' : String(flags.set)
+        const r = await call('POST', '/api/notes', { board: need(board, 'board'), target, text: t, by: 'agent' })
+        return console.log(t.trim() ? `saved ${r.file}` : `removed ${r.file}`)
+      }
+      const r = await call('GET', `/api/notes?${q({ board: need(board, 'board'), target })}`)
+      return console.log(r.text ? `${r.file}\n\n${r.text}` : `No notes yet. Add: studio notes "${board}" "${target}" --set "..."  (file: ${r.file})`)
+    }
+    case 'archive': { const r = await call('POST', '/api/archive', { board: need(board, 'board'), name: need(pos[1], 'section name'), by: 'agent' }); return console.log(`archived "${r.archived.name}": ${r.archived.designs} designs, ${r.archived.items} board objects. Files untouched. Undo: studio unarchive "${board}" "${r.archived.name}"`) }
+    case 'unarchive': { const r = await call('POST', '/api/unarchive', { board: need(board, 'board'), name: need(pos[1], 'section name'), by: 'agent' }); return console.log(`put back "${r.restored}"`) }
     case 'tree': return process.stdout.write(await call('GET', `/api/tree?${q({ board: need(board, 'board'), design: need(pos[1], 'design') })}`))
     case 'changes': {
       const by = flags.all ? '' : flags.by || 'user'
@@ -162,6 +193,7 @@ async function main() {
       for (const c of r.comments) {
         console.log(`${c.id}  ${c.resolved ? 'resolved' : 'OPEN'}  by ${c.author}  ${c.design || '(on the board)'}  at ${c.x},${c.y}  on ${c.target || 'the design'}`)
         console.log(`    ${JSON.stringify(c.text)}`)
+        if (c.ask) console.log(`    ${c.ask.choice === 'approve' ? 'APPROVED' : c.ask.choice === 'deny' ? 'DENIED' : 'waiting for the user to approve or deny'}`)
         for (const rp of c.replies) console.log(`    ↳ ${rp.by}: ${rp.text}`)
       }
       return
@@ -169,6 +201,11 @@ async function main() {
     case 'reply': await call('POST', '/api/comments', { board: need(board, 'board'), update: { id: need(pos[1], 'commentId'), ...(flags.resolve ? { resolved: true } : {}) }, reply: { by: 'agent', text: need(pos[2], 'reply text') } }); return console.log('ok')
     case 'resolve': await call('POST', '/api/comments', { board: need(board, 'board'), update: { id: need(pos[1], 'commentId'), resolved: true } }); return console.log('ok')
     case 'comment': { const r = await call('POST', '/api/comments', { board: need(board, 'board'), design: need(pos[1], 'design'), add: { text: need(pos[2], 'text'), author: 'agent', x: num(flags.x) ?? 40, y: num(flags.y) ?? 40, target: 'the design' } }); return console.log(r.id) }
+    case 'ask': {
+      const d = need(pos[1], 'design (or - for the board)')
+      const r = await call('POST', '/api/comments', { board: need(board, 'board'), ...(d === '-' ? { onBoard: true } : { design: d }), add: { text: need(pos[2], 'question'), author: 'agent', ask: {}, x: num(flags.x) ?? 40, y: num(flags.y) ?? 40, target: '' } })
+      return console.log(r.id)
+    }
     case 'check': {
       const r = await call('GET', `/api/check?${q({ board: need(board, 'board'), design: pos[1] })}`)
       let fixes = 0

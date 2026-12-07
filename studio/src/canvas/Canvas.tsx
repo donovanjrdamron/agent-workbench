@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { addBoardComment, addComment, addLoose, cancelEditing, createFrame, finishEditing, fitLoose, insert, insertImages, local, moveOut, moveProps, mover, selectFresh, startEditing, style, zoomTo, type Mover } from '../commands'
-import { boxOf, designAt, docOf, elOf, frameAt, frames, isPage, isReloading, isRoot, isTextLeaf, LOOSE_PAD, markReloading, pick, piecesOf, quiet, rawBox, remeasure, restoreSelection, sidOf } from '../dom'
+import { addBoardComment, addComment, addLoose, cancelEditing, createFrame, duplicateMoved, finishEditing, fitLoose, insert, insertImages, local, moveOut, moveProps, mover, selectFresh, startEditing, style, zoomTo, type Mover } from '../commands'
+import { boxOf, designAt, docOf, elOf, frameAt, frames, isPage, isReloading, isRoot, isTextLeaf, isWrapper, LOOSE_PAD, markReloading, pick, piecesOf, quiet, rawBox, remeasure, restoreSelection, sidOf } from '../dom'
 import { saveLayout } from '../net'
 import { bump, get, select, selectFrames, set, toast, useStore, type Box, type Guide } from '../store'
 import { Overlay, rotOf } from './Overlay'
@@ -20,7 +20,7 @@ type Pt = { x: number; y: number }
  * Scaling like Photoshop (or Figma's K tool): every size in the piece grows by the same factor, so text scales like a
  * picture: font sizes, letter and line spacing, padding, borders, corners, gaps, and the parts placed inside it.
  */
-type ScalePart = { el: HTMLElement; v: Record<string, number>; fix?: Record<string, string> }
+type ScalePart = { el: HTMLElement; v: Record<string, number>; fix?: Record<string, string>; tr?: [number, number] }
 const BOX = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius', 'row-gap', 'column-gap', '-webkit-text-stroke-width']
 function scaleParts(root: HTMLElement): ScalePart[] {
   const parts: ScalePart[] = []
@@ -39,26 +39,51 @@ function scaleParts(root: HTMLElement): ScalePart[] {
     if (el === root ? !(cs.whiteSpace === 'nowrap' && !el.style.width) : el.style.width || tag === 'img' || tag === 'svg') v.width = el.getBoundingClientRect().width / (el === root ? 1 : 1)
     if ((el === root && el.style.height) || (el !== root && (el.style.height || tag === 'img' || tag === 'svg'))) v.height = el.getBoundingClientRect().height
     if (el !== root && (cs.position === 'absolute' || cs.position === 'relative')) { const l = parseFloat(cs.left), t = parseFloat(cs.top); if (Number.isFinite(l) && cs.left !== 'auto') v.left = l; if (Number.isFinite(t) && cs.top !== 'auto') v.top = t }
+    // the parts inside also keep their spacing and nudges in step: margins and translate grow by the same factor
+    // (the piece's own margins and translate place it in the design and are left to the drag)
+    let tr: [number, number] | undefined
+    if (el !== root) {
+      for (const p of ['margin-top', 'margin-right', 'margin-bottom', 'margin-left']) { const raw = cs.getPropertyValue(p); const n = parseFloat(raw); if (n && raw.endsWith('px') && el.style.getPropertyValue(p) !== 'auto') v[p] = n }
+      const t = cs.translate && cs.translate !== 'none' ? cs.translate.split(' ').map((x) => parseFloat(x) || 0) : null
+      if (t && (t[0] || t[1])) tr = [t[0] || 0, t[1] || 0]
+    }
     // a part pinned on all four sides cannot scale: its size comes from the pins. Left and top place it, so let go of the other two.
     const fix: Record<string, string> = {}
     if (el !== root && 'left' in v && (el.style.right || el.style.getPropertyValue('inset')) && cs.right !== 'auto') fix.right = 'auto'
     if (el !== root && 'top' in v && (el.style.bottom || el.style.getPropertyValue('inset')) && cs.bottom !== 'auto') fix.bottom = 'auto'
-    if (Object.keys(v).length) parts.push({ el, v, fix })
+    if (Object.keys(v).length || tr) parts.push({ el, v, fix, tr })
   }
   return parts
 }
-const scaled = (part: ScalePart, k: number): Record<string, string> => ({ ...Object.fromEntries(Object.entries(part.v).map(([p, n]) => [p, `${Math.round(n * k * 100) / 100}px`])), ...part.fix })
+const r2 = (n: number) => Math.round(n * 100) / 100
+const scaled = (part: ScalePart, k: number): Record<string, string> => ({ ...Object.fromEntries(Object.entries(part.v).map(([p, n]) => [p, `${r2(n * k)}px`])), ...(part.tr ? { translate: `${r2(part.tr[0] * k)}px ${r2(part.tr[1] * k)}px` } : {}), ...part.fix })
+/** A piece that sits in its parent's layout: what it took up there when the drag began. */
+type Flow = { w: number; h: number; mr: number; mb: number }
+/** Resizing a piece that sits in its parent's layout must not push its neighbours or stretch its box, as in Figma:
+ *  it grows over them. Its margins give back exactly what it gained, so the space it takes up in the layout stays the same. */
+function flowOf(el: HTMLElement): Flow | null {
+  const cs = getComputedStyle(el)
+  if (cs.position === 'absolute' || cs.position === 'fixed' || !el.parentElement || cs.display === 'none') return null
+  return { w: el.offsetWidth, h: el.offsetHeight, mr: parseFloat(cs.marginRight) || 0, mb: parseFloat(cs.marginBottom) || 0 }
+}
+function holdFlow(el: HTMLElement, f: Flow): Record<string, string | null> {
+  const dw = el.offsetWidth - f.w, dh = el.offsetHeight - f.h
+  const out = { 'margin-right': dw ? `${Math.round(f.mr - dw)}px` : null, 'margin-bottom': dh ? `${Math.round(f.mb - dh)}px` : null }
+  for (const [k, v] of Object.entries(out)) if (v) el.style.setProperty(k, v)
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v))
+}
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number }
   // through: the press landed on a selection it does not replace (inside a selected group, on a transparent spot of a selected cut-out). A drag moves that selection; a plain click selects `through` instead.
   | { kind: 'move'; design: string; p0: Pt; sx: number; sy: number; els: HTMLElement[]; movers: Mover[] | null; box0: Box; targets: Box[]; clicked: number; was: boolean; shift: boolean; through?: number[] }
   | { kind: 'frame'; design: string; p0: Pt; x0: number; y0: number; moved: boolean; group?: { id: string; x0: number; y0: number }[] }
-  | { kind: 'marquee'; design: string | null; p0: Pt; keep?: string[] }
-  | { kind: 'resize'; design: string; handle: string; p0: Pt; el: HTMLElement; m: Mover; bw: number; bh: number; img: boolean; box0: Box; init: Record<string, string>; last: Record<string, string | null>; scale?: ScalePart[] | null; k?: number }
+  | { kind: 'marquee'; design: string | null; p0: Pt; keep?: string[]; keepSids?: number[]; shift?: boolean }
+  | { kind: 'resize'; design: string; handle: string; p0: Pt; el: HTMLElement; m: Mover; bw: number; bh: number; img: boolean; box0: Box; init: Record<string, string>; last: Record<string, string | null>; scale?: ScalePart[] | null; k?: number; flow?: Flow | null }
   | { kind: 'create'; design: string | null; p0: Pt; shape: 'rect' | 'ellipse' }
   | { kind: 'newframe'; p0: Pt }
   | { kind: 'newsection'; p0: Pt }
   | { kind: 'rotate'; design: string; el: HTMLElement; c: Pt; a0: number; r0: number; last: number | null }
+  | { kind: 'mscale'; design: string; handle: string; p0: Pt; box0: Box; parts: { el: HTMLElement; m: Mover; b0: Box; scale: ScalePart[]; last: Record<string, string | null> }[]; k: number }
   | { kind: 'fresize'; design: string; handle: string; p0: Pt; w0: number; h0: number; root: HTMLElement; init: { width: string; height: string } }
 
 const union = (bs: Box[]): Box => {
@@ -90,6 +115,7 @@ const DesignFrame = memo(function DesignFrame({ id, live }: { id: string; live: 
   const board = useStore((s) => s.board)
   const rev = useStore((s) => s.loaded[id])
   const editing = useStore((s) => s.editing?.design === id)
+  const using = useStore((s) => s.using === id)
   const ref = useRef<HTMLIFrameElement>(null)
   const [box, setBox] = useState<{ iw: number; ih: number; ox: number; oy: number } | null>(null)
 
@@ -150,6 +176,7 @@ const DesignFrame = memo(function DesignFrame({ id, live }: { id: string; live: 
     const after = get().afterLoad
     if (after && after.design === id) {
       set({ afterLoad: null })
+      if (after.sids) { const ok = after.sids.filter((x) => elOf(id, x)); if (ok.length) select(id, ok); return }
       const now = get().sel
       const sid = after.sid ?? (now.design === id && now.sids.length === 1 ? now.sids[0] : null)
       const el = sid != null ? elOf(id, sid) : null
@@ -172,14 +199,30 @@ const DesignFrame = memo(function DesignFrame({ id, live }: { id: string; live: 
   useEffect(() => () => { frames.delete(id) }, [id])
   useEffect(() => { if (!live) { frames.delete(id); setBox(null) } }, [live, id])
 
+  // in use as a web page: Esc inside it stops (the keyboard is in the page, so the board never sees the key)
+  useEffect(() => {
+    if (!using) return
+    const doc = ref.current?.contentDocument
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') set({ using: null }) }
+    doc?.addEventListener('keydown', key)
+    ref.current?.focus()
+    return () => doc?.removeEventListener('keydown', key)
+  }, [using, rev])
+
   if (!d) return null
   const src = `/b/${encodeURIComponent(board)}/${id.split('/').map(encodeURIComponent).join('/')}?studio=1&rev=${rev}`
+  // not running live: a still of it (made once per version by the server), so a zoomed-out board still shows everything
+  const still = `/api/thumb?board=${encodeURIComponent(board)}&design=${encodeURIComponent(id)}&rev=${d.rev}`
   return (
     <div className={`design${d.loose ? ' loose' : ''}`} style={{ left: d.x, top: d.y, width: d.w, height: d.h }}>
       {live
         ? <iframe ref={ref} src={src} onLoad={onLoad} title={id} tabIndex={-1}
-            style={{ left: -(box?.ox || 0), top: -(box?.oy || 0), width: box?.iw ?? d.width ?? Math.max(1080, d.w), height: box?.ih ?? Math.max(1920, d.h), pointerEvents: editing ? 'auto' : 'none' }} />
-        : <div className="placeholder">{d.loose ? '' : d.title || id.replace(/^ads\//, '').replace(/\/index(-9x16)?\.html$/, '$1')}</div>}
+            style={{ left: -(box?.ox || 0), top: -(box?.oy || 0), width: box?.iw ?? d.width ?? Math.max(1080, d.w), height: box?.ih ?? Math.max(1920, d.h), pointerEvents: editing || using ? 'auto' : 'none' }} />
+        : <div className="placeholder">{d.loose ? '' : <>
+            <span>{d.title || id.replace(/^ads\//, '').replace(/\/index(-9x16)?\.html$/, '$1')}</span>
+            <img className="still" src={still} loading="lazy" decoding="async" alt="" draggable={false} onError={(e) => { e.currentTarget.style.display = 'none' }} />
+          </>}</div>}
+      {using && <div className="using-ring" />}
     </div>
   )
 })
@@ -219,14 +262,16 @@ export function Canvas() {
     return () => { ro.disconnect(); stage.removeEventListener('wheel', onWheel); if (raf) cancelAnimationFrame(raf) }
   }, [])
 
-  // Only designs near the viewport run as live documents. The rest are placeholders.
+  // Only designs near the viewport run as live documents. The rest show a still.
+  const keep = { design: useStore.getState().sel.design, using: useStore.getState().using }
   const vis = { x: -view.x / view.z, y: -view.y / view.z, w: size.w / view.z, h: size.h / view.z }
   const near = order.filter((id) => {
     const d = designs[id]
-    return d && (d.loose || d.w * view.z > 30) && d.x < vis.x + vis.w * 1.5 && d.x + d.w > vis.x - vis.w * 0.5 && d.y < vis.y + vis.h * 1.5 && d.y + d.h > vis.y - vis.h * 0.5
+    // a frame too small on screen to read shows its still instead of running (Figma does the same)
+    return d && (d.loose || d.w * view.z > 150 || id === keep.design || id === keep.using) && d.x < vis.x + vis.w * 1.5 && d.x + d.w > vis.x - vis.w * 0.5 && d.y < vis.y + vis.h * 1.5 && d.y + d.h > vis.y - vis.h * 0.5
   })
   const cx = vis.x + vis.w / 2, cy = vis.y + vis.h / 2
-  const liveSet = new Set(near.sort((a, b) => Math.hypot(designs[a].x + designs[a].w / 2 - cx, designs[a].y + designs[a].h / 2 - cy) - Math.hypot(designs[b].x + designs[b].w / 2 - cx, designs[b].y + designs[b].h / 2 - cy)).slice(0, REVIEW ? 10 : 28)) // (a phone runs out of memory long before a Mac)
+  const liveSet = new Set(near.sort((a, b) => Math.hypot(designs[a].x + designs[a].w / 2 - cx, designs[a].y + designs[a].h / 2 - cy) - Math.hypot(designs[b].x + designs[b].w / 2 - cx, designs[b].y + designs[b].h / 2 - cy)).slice(0, REVIEW ? 10 : 20)) // (a phone runs out of memory long before a Mac)
 
   const toWorld = (e: { clientX: number; clientY: number }): Pt => {
     const r = ref.current!.getBoundingClientRect()
@@ -246,6 +291,7 @@ export function Canvas() {
   }
 
   const onDown = (e: React.PointerEvent) => {
+    if (get().using) set({ using: null }) // a press outside the page in use: back to editing
     if (e.button === 2) return // right-click: the menu picks what is under the pointer (capturing it here would hide that)
     // Ending a text edit can add or remove tags, which renumbers every later element once the design reloads.
     const fin = get().editing ? finishEditing() : null
@@ -262,6 +308,16 @@ export function Canvas() {
       const root = frames.get(s.sel.design)!.root!, dd = s.designs[s.sel.design]
       quiet.add(s.sel.design)
       drag.current = { kind: 'fresize', design: s.sel.design, handle: fh, p0: p, w0: dd.w, h0: dd.h, root, init: { width: root.style.width, height: root.style.height } }
+      return
+    }
+    const mh = t.closest<HTMLElement>('[data-mhandle]')?.dataset.mhandle
+    if (mh && s.sel.design && s.sel.sids.length > 1) {
+      const dn = s.sel.design
+      const els = s.sel.sids.map((x) => elOf(dn, x)).filter(Boolean) as HTMLElement[]
+      // a piece inside another selected piece scales with it already
+      const tops = els.filter((el) => !els.some((o) => o !== el && o.contains(el)))
+      const parts = tops.map((el) => ({ el, m: mover(el), b0: rawBox(dn, el), scale: scaleParts(el), last: {} }))
+      drag.current = { kind: 'mscale', design: dn, handle: mh, p0: p, box0: union(parts.map((x) => x.b0)), parts, k: 1 }
       return
     }
     const handle = t.closest<HTMLElement>('[data-handle]')?.dataset.handle
@@ -284,14 +340,14 @@ export function Canvas() {
       const el = elOf(s.sel.design, s.sel.sids[0])
       if (el) {
         const cs = getComputedStyle(el)
-        const init = { width: el.style.width, height: el.style.height, left: el.style.left, top: el.style.top, translate: el.style.translate }
+        const init = { width: el.style.width, height: el.style.height, left: el.style.left, top: el.style.top, translate: el.style.translate, marginRight: el.style.marginRight, marginBottom: el.style.marginBottom }
         const isImg = el.tagName === 'IMG' || el.tagName === 'svg'
         // a corner of a text block (or of anything, with the Scale tool, K) scales it all like a picture
         // a group (a piece that places its own parts, like a before / after pair) scales as one too, the way a Figma group does:
         // dragging its corner must never leave the parts behind at their old size
         const isGroup = Array.from(el.children).some((c) => getComputedStyle(c).position === 'absolute')
         const scale = handle.length === 2 && !isImg && (s.scaleMode || isTextLeaf(el) || isGroup) ? scaleParts(el) : null
-        drag.current = { kind: 'resize', design: s.sel.design, handle, p0: p, el, m: mover(el), bw: parseFloat(cs.width) || el.offsetWidth, bh: parseFloat(cs.height) || el.offsetHeight, img: isImg, box0: boxOf(s.sel.design, el), init, last: {}, scale }
+        drag.current = { kind: 'resize', design: s.sel.design, handle, p0: p, el, m: mover(el), bw: parseFloat(cs.width) || el.offsetWidth, bh: parseFloat(cs.height) || el.offsetHeight, img: isImg, box0: boxOf(s.sel.design, el), init, last: {}, scale, flow: s.designs[s.sel.design]?.loose ? null : flowOf(el) }
       }
       return
     }
@@ -315,7 +371,7 @@ export function Canvas() {
     if (s.tool === 'move' && s.sel.design && s.sel.sids.length && !designAt(p)) {
       const d0 = s.sel.design
       const cur = s.sel.sids.map((x) => elOf(d0, x)).filter(Boolean) as HTMLElement[]
-      const bs = cur.map((c) => rawBox(d0, c)) // (its whole box: the part outside the frame is what the user grabs)
+      const bs = cur.map((c) => rawBox(d0, c)) // (its whole box: the part outside the frame is what he grabs)
       if (bs.some((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h)) {
         drag.current = { kind: 'move', design: d0, p0: p, sx: e.clientX, sy: e.clientY, els: cur, movers: null, box0: union(bs), targets: snapTargets(d0, cur), clicked: -1, was: true, shift: e.shiftKey }
         return
@@ -346,7 +402,7 @@ export function Canvas() {
     const moveDrag = (els: HTMLElement[], clicked: number, was: boolean, through?: number[]): Drag => ({ kind: 'move', design, p0: p, sx: e.clientX, sy: e.clientY, els, movers: null, box0: union(els.map((x) => boxOf(design, x))), targets: snapTargets(design, els), clicked, was, shift: e.shiftKey, through })
     // As in Figma, a press on what is already selected moves it, also where a plain click would pick something else:
     // on a child of the selected group, or on a transparent spot of a selected cut-out. Not when another piece sits in
-    // front of the selection at that point: then the user means that piece.
+    // front of the selection at that point: then he means that piece.
     if (active && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !(el && s.sel.sids.includes(sidOf(el)))) {
       const cur = s.sel.sids.map((x) => elOf(design, x)).filter(Boolean) as HTMLElement[]
       const f = frames.get(design), dd = s.designs[design]
@@ -359,7 +415,10 @@ export function Canvas() {
       }
     }
     if (!el) {
-      if (active && e.altKey) { drag.current = { kind: 'marquee', design, p0: p }; return }
+      // As in Figma: a drag on a frame's background draws a selection box inside it (shift adds to what is selected).
+      // A click still selects the frame; its name, or a frame already selected with others, moves it.
+      const multi = s.dsel.length > 1 && s.dsel.includes(design), whole = active && !s.sel.sids.length
+      if (!s.designs[design].loose && !multi && !(whole && !e.shiftKey) && frames.get(design)?.root) { drag.current = { kind: 'marquee', design, p0: p, keepSids: e.shiftKey && active ? s.sel.sids : [], shift: e.shiftKey }; return }
       frameDown(design)
       return
     }
@@ -446,6 +505,24 @@ export function Canvas() {
       bump()
       return
     }
+    if (d.kind === 'mscale') {
+      const b0 = d.box0, sx = d.handle.includes('e') ? 1 : -1, sy = d.handle.includes('s') ? 1 : -1
+      const grow = e.altKey ? 2 : 1 // ⌥: from the middle, so both sides move
+      const k = Math.max(0.05, Math.max((b0.w + grow * sx * (p.x - d.p0.x)) / b0.w, (b0.h + grow * sy * (p.y - d.p0.y)) / b0.h))
+      // the point that stays put: the opposite corner (or the middle)
+      const ax = e.altKey ? b0.x + b0.w / 2 : sx > 0 ? b0.x : b0.x + b0.w, ay = e.altKey ? b0.y + b0.h / 2 : sy > 0 ? b0.y : b0.y + b0.h
+      d.k = Math.round(k * 1000) / 1000
+      for (const part of d.parts) {
+        for (const sp of part.scale) for (const [n, v] of Object.entries(scaled(sp, d.k))) sp.el.style.setProperty(n, v)
+        for (const [n, v] of Object.entries(moveProps(part.m, 0, 0))) { if (v === null) part.el.style.removeProperty(n); else part.el.style.setProperty(n, v) }
+        const nb = rawBox(d.design, part.el)
+        const mx = Math.round(ax + (part.b0.x - ax) * d.k - nb.x), my = Math.round(ay + (part.b0.y - ay) * d.k - nb.y)
+        part.last = moveProps(part.m, mx, my)
+        for (const [n, v] of Object.entries(part.last)) { if (v === null) part.el.style.removeProperty(n); else part.el.style.setProperty(n, v) }
+      }
+      bump()
+      return
+    }
     if (d.kind === 'resize') {
       const dx = p.x - d.p0.x, dy = p.y - d.p0.y
       const sx = d.handle.includes('e') ? 1 : d.handle.includes('w') ? -1 : 0
@@ -456,6 +533,7 @@ export function Canvas() {
       if (d.scale) {
         d.k = Math.max(0.05, Math.max(tw / b0.w, th / b0.h))
         for (const part of d.scale) for (const [k, v] of Object.entries(scaled(part, d.k))) part.el.style.setProperty(k, v)
+        if (d.flow) { d.el.style.marginRight = d.init.marginRight; d.el.style.marginBottom = d.init.marginBottom; d.last = holdFlow(d.el, d.flow) }
       } else
       // Pictures always scale as a whole (so rotated and masked ones behave). Shift does it for anything else.
       if (d.img || (e.shiftKey && sx && sy)) {
@@ -469,28 +547,33 @@ export function Canvas() {
       const put = (props: Record<string, string | null>) => { for (const [k, v] of Object.entries(props)) { if (v === null) d.el.style.removeProperty(k); else d.el.style.setProperty(k, v) } }
       // Resize, see where the element actually ended up, then shift it so the opposite side stays put.
       put(size)
+      d.el.style.marginRight = d.init.marginRight; d.el.style.marginBottom = d.init.marginBottom
+      const held = d.flow ? holdFlow(d.el, d.flow) : {}
       put(moveProps(d.m, 0, 0))
       const nb = boxOf(d.design, d.el)
       // A side handle on a picture scales it about its middle. On anything else it leaves the top (or left) where it is:
-      // text grows downwards as it wraps, and the block must not hop up while the user sets its width.
+      // text grows downwards as it wraps, and the block must not hop up while he sets its width.
       const anchor = (b: Box) => ({ x: sx > 0 ? b.x : sx < 0 ? b.x + b.w : d.img ? b.x + b.w / 2 : b.x, y: sy > 0 ? b.y : sy < 0 ? b.y + b.h : d.img ? b.y + b.h / 2 : b.y })
       const a0 = anchor(b0), a1 = anchor(nb)
       const mx = Math.round(a0.x - a1.x), my = Math.round(a0.y - a1.y)
       let move: Record<string, string | null> = {}
       if (mx || my) { move = moveProps(d.m, mx, my); put(move) }
       else { d.el.style.left = d.init.left; d.el.style.top = d.init.top; d.el.style.translate = d.init.translate }
-      d.last = { ...size, ...move }
+      d.last = { ...size, ...held, ...move }
       bump()
       return
     }
     if (d.kind === 'marquee' || d.kind === 'create' || d.kind === 'newframe' || d.kind === 'newsection') {
       const box = { x: Math.min(d.p0.x, p.x), y: Math.min(d.p0.y, p.y), w: Math.abs(p.x - d.p0.x), h: Math.abs(p.y - d.p0.y) }
       if (d.kind === 'create' && e.shiftKey) box.w = box.h = Math.max(box.w, box.h)
+      if (d.kind === 'marquee' && d.design && !s.marquee && box.w * z < 4 && box.h * z < 4) return // (not a drag yet: a click selects the frame)
       set({ marquee: box })
       if (d.kind === 'marquee' && d.design) {
         const root = frames.get(d.design)?.root
-        const hits = Array.from(root?.children || []).filter((c) => c.hasAttribute('data-sid')).filter((c) => { const b = boxOf(d.design!, c); return b.w && b.h && b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y && !(b.x <= box.x && b.y <= box.y && b.x + b.w >= box.x + box.w && b.y + b.h >= box.y + box.h) })
-        set({ sel: { design: d.design, sids: hits.map(sidOf) } })
+        // what the box touches, as in Figma; never the background (a full-bleed photo, a piece that holds the whole box)
+        const hits = Array.from(root?.children || []).filter((c) => c.hasAttribute('data-sid') && getComputedStyle(c).display !== 'none' && !isWrapper(d.design!, c)).filter((c) => { const b = boxOf(d.design!, c); return b.w && b.h && b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y && !(b.x <= box.x && b.y <= box.y && b.x + b.w >= box.x + box.w && b.y + b.h >= box.y + box.h) })
+        const sids = [...new Set([...(d.keepSids || []), ...hits.map(sidOf)])]
+        if (s.sel.design !== d.design || sids.join() !== s.sel.sids.join()) select(d.design, sids)
       }
       if (d.kind === 'marquee' && !d.design && box.w * s.view.z > 4 && box.h * s.view.z > 4) {
         const touch = (b: Box) => b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y
@@ -561,9 +644,16 @@ export function Canvas() {
       const drop = s.drop
       set({ drop: null })
       if (drop) { moveOut(d.design, d.els, drop.to, { movers: d.movers, dx: last.x, dy: last.y }); return }
+      if (e.altKey && !s.designs[d.design]?.loose) { duplicateMoved(d.design, d.movers, last.x, last.y); return }
       for (const m of d.movers) style(d.design, [m.el], moveProps(m, last.x, last.y))
       if (s.designs[d.design]?.loose) fitLoose(d.design)
       else style(d.design, [], {}, true)
+      return
+    }
+    if (d.kind === 'mscale') {
+      if (d.k === 1) return
+      for (const part of d.parts) for (const sp of part.scale) style(d.design, [sp.el], sp.el === part.el ? { ...scaled(sp, d.k), ...part.last } : scaled(sp, d.k))
+      style(d.design, [], {}, true)
       return
     }
     if (d.kind === 'resize') {
@@ -575,7 +665,11 @@ export function Canvas() {
       if (Object.keys(d.last).length) { if (s.designs[d.design]?.loose) { style(d.design, [d.el], d.last); fitLoose(d.design); select(d.design, []) } else style(d.design, [d.el], d.last, true) }
       return
     }
-    if (d.kind === 'marquee') { set({ marquee: null }); return }
+    if (d.kind === 'marquee') {
+      if (d.design && !s.marquee && !d.shift) select(d.design, []) // a click on the frame's background: the frame
+      set({ marquee: null })
+      return
+    }
     if (d.kind === 'create') {
       const box = s.marquee
       set({ marquee: null })
@@ -596,9 +690,15 @@ export function Canvas() {
     if (!design) return
     const el = pick(design, p, false)
     if (!el) return
+    // a group: go one level inside it, to the piece under the pointer
+    if (el.hasAttribute('data-group')) {
+      let c: HTMLElement | null = pick(design, p, true)
+      while (c && c.parentElement !== el) c = c.parentElement
+      if (c?.hasAttribute('data-sid')) { select(design, [sidOf(c)]); return }
+    }
     const f = frames.get(design), dd = s.designs[design]
     const at = f ? { x: p.x - dd.x + f.ox, y: p.y - dd.y + f.oy } : undefined
-    // The document under the pointer is on its way out (the copy the user just left is being saved). The first click of this
+    // The document under the pointer is on its way out (the copy he just left is being saved). The first click of this
     // double-click selected the piece by where it will be: go into it once the new document is in.
     if (isReloading(design)) {
       if (isTextLeaf(el)) { set({ afterLoad: { design, sid: null, edit: true, at } }); setTimeout(() => { const a = get().afterLoad; if (a && a.sid === null && a.design === design) set({ afterLoad: null }) }, 4000) } // (never left waiting for a reload that does not come)

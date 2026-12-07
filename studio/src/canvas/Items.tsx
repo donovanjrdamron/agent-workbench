@@ -5,11 +5,11 @@ import type { Item } from '../../shared/types'
 import { designAt } from '../dom'
 import { addBoardComment } from '../commands'
 import { addNext, addNote, boxFor, commitMove, dragGroup, dropIntoDesign, openFile, selectItems, SHEET, startEdit } from '../items'
-import { itemOp } from '../net'
+import { archiveSection, itemOp } from '../net'
 import { AiButtons } from '../panels/AiDialog'
 import { useAi } from '../ai'
 import { startCrop } from './Crop'
-import { get, set, useStore, type Box } from '../store'
+import { ask, get, set, toast, useStore, type Box } from '../store'
 
 type Pt = { x: number; y: number }
 function toWorld(e: { clientX: number; clientY: number }): Pt {
@@ -171,6 +171,10 @@ function ItemView({ it, on, edit, seed, board, z }: { it: Item; on: boolean; edi
   const flip = it.fx || it.fy ? `${it.fx ? -1 : 1} ${it.fy ? -1 : 1}` : undefined
   const style = { left: it.x, top: it.y, width: it.w, rotate: it.rot ? `${it.rot}deg` : undefined, scale: flip, height: grows ? undefined : it.h, minHeight: grows ? it.h : undefined, outlineWidth: on ? 2 / z : 0, ...(it.fs ? { '--fs': `${it.fs}px`, padding: `${Math.round(it.fs * 0.45)}px ${Math.round(it.fs * 0.6)}px` } : {}) } as React.CSSProperties
   const media = `/b/${encodeURIComponent(board)}/${(it.src || '').split('/').map(encodeURIComponent).join('/')}`
+  const hasNotes = useStore((s) => !!s.notes[it.id])
+  // far off screen: nothing loads. Small on screen: a small copy of the picture (originals run to 10 MB)
+  const far = useStore((s) => { const v = s.view, x0 = -v.x / v.z, y0 = -v.y / v.z, w = s.size.w / v.z, h = s.size.h / v.z; return it.x > x0 + w * 2 || it.x + it.w < x0 - w || it.y > y0 + h * 2 || it.y + it.h < y0 - h })
+  const small = useStore((s) => { const px = it.w * s.view.z * (window.devicePixelRatio || 1); return /\.(gif|svg)$/i.test(it.src || '') || px > 1400 ? 0 : px > 700 ? 1400 : 700 })
   const dbl = (e: React.MouseEvent) => {
     if (!free()) return
     e.stopPropagation()
@@ -193,12 +197,14 @@ function ItemView({ it, on, edit, seed, board, z }: { it: Item; on: boolean; edi
       onPointerDown={(e) => { if (it.kind === 'video' && on && (e.target as HTMLElement).tagName === 'VIDEO') { e.stopPropagation(); return } press(e, it) }}
       onDoubleClick={dbl}>
       {(it.kind === 'box' || it.kind === 'text') && (edit ? <Editor it={it} seed={seed} /> : <div className="it-text">{it.text}</div>)}
-      {it.kind === 'image' && <img src={media} draggable={false} alt="" />}
+      {it.kind === 'image' && (far ? null : <img src={small ? `/api/small?board=${encodeURIComponent(board)}&src=${encodeURIComponent(it.src || '')}&w=${small}` : media} draggable={false} alt="" decoding="async" />)}
       {it.kind === 'video' && <>
         <div className="it-grab" style={{ fontSize: 12 / z, height: 26 / z, top: -28 / z }}>▶ {it.text || 'video'}</div>
-        <video src={media} controls={on} preload="metadata" playsInline />
+        {far ? null : <video src={media} controls={on} preload="metadata" playsInline />}
       </>}
       {it.kind === 'file' && <FileCard it={it} board={board} />}
+      {hasNotes && <button className="it-badge" title="How to use this" style={{ width: 22 / z, height: 22 / z, fontSize: 13 / z, top: -11 / z, right: -11 / z }}
+        onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }} onClick={(e) => { e.stopPropagation(); set({ notesOpen: get().notesOpen === it.id ? null : it.id }) }}>i</button>}
       {it.kind === 'link' && <>
         <div className="it-link-url">{it.text || it.url}</div>
         <div className="it-link-host">{(() => { try { return new URL(it.url || '').hostname } catch { return it.url } })()}</div>
@@ -251,6 +257,21 @@ function Chrome({ it, z, editing }: { it: Item; z: number; editing: boolean }) {
       ))}
       {it.kind === 'image' && !editing && (
         <div className="it-ai" style={{ left: it.x, top: it.y - 12 / z, transform: `translateY(-100%) scale(${1 / z})` }}><AiButtons target={{ kind: 'item', id: it.id }} compact /></div>
+      )}
+      {it.kind === 'section' && !editing && (
+        <button className="it-archive" title="Put this section away: off the canvas and not loaded, so the board stays fast. Files are untouched; Archived (top left) puts it back."
+          style={{ left: it.x + it.w, top: it.y - 12 / z, transform: `translate(-100%, -100%) scale(${1 / z})`, transformOrigin: '100% 100%' }}
+          onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }}
+          onClick={async (e) => {
+            e.stopPropagation()
+            if (!(await ask(`Archive "${it.text || 'Section'}"?`, 'Everything in this section leaves the canvas and stops loading. Nothing is deleted: the files stay where they are, and Archived (top left) puts it all back exactly.', 'Archive', false))) return
+            const r = await archiveSection(it.id)
+            if (r.ok === false) toast(r.error || 'Could not archive it'); else toast(`Archived "${r.archived.name}": ${r.archived.designs} designs. Archived (top left) puts it back.`)
+          }}>Archive section</button>
+      )}
+      {(it.kind === 'image' || it.kind === 'video' || it.kind === 'file') && !editing && (
+        <button className="it-howto" style={{ left: it.x + it.w, top: it.y + it.h + 14 / z, fontSize: 13 / z, padding: `${5 / z}px ${10 / z}px`, borderRadius: 6 / z, transform: 'translateX(-100%)' }}
+          onPointerDown={(e) => { e.stopPropagation(); e.preventDefault() }} onClick={(e) => { e.stopPropagation(); set({ notesOpen: get().notesOpen === it.id ? null : it.id }) }}>{get().notes[it.id] ? 'i How to use' : '+ How to use'}</button>
       )}
       {(it.kind === 'image' || it.kind === 'video') && (
         <button className="it-note" style={{ left: it.x, top: it.y + it.h + 14 / z, fontSize: 13 / z, padding: `${5 / z}px ${10 / z}px`, borderRadius: 6 / z }}

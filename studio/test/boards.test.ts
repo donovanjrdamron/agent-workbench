@@ -19,11 +19,11 @@ const stateOf = (name: string) => JSON.parse(fs.readFileSync(path.join(dir, 'boa
 beforeAll(async () => {
   fs.mkdirSync(folder)
   fs.writeFileSync(path.join(folder, 'a.html'), '<!doctype html><div class="ad"><p>Hello</p></div>\n')
-  proc = spawn(path.resolve('node_modules/.bin/tsx'), ['server/index.ts'], { env: { ...process.env, STUDIO_PORT: String(PORT), STUDIO_DIR: dir, STUDIO_IDLE_MS: '1000' }, stdio: 'ignore' })
+  proc = spawn(path.resolve('node_modules/.bin/tsx'), ['server/index.ts'], { env: { ...process.env, STUDIO_PORT: String(PORT), STUDIO_DIR: dir, STUDIO_IDLE_MS: '1000' }, stdio: 'ignore', detached: true })
   expect(await until(async () => { try { return (await fetch(`${BASE}/api/health`)).ok } catch { return false } }, 30000)).toBe(true)
   await call('/api/boards', { name: 'T', root: folder })
 }, 40000)
-afterAll(() => { proc?.kill(); fs.rmSync(dir, { recursive: true, force: true }) })
+afterAll(() => { try { process.kill(-proc.pid!) } catch { /* gone */ }; fs.rmSync(dir, { recursive: true, force: true }) })
 
 describe('closed and idle boards', () => {
   it('drops an idle board from memory, keeps what was pending, and loads it again on the next call', async () => {

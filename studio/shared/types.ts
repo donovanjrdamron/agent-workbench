@@ -25,6 +25,8 @@ export interface Comment {
   resolved: boolean
   replies: { by: string; text: string; ts: number }[]
   ts: number
+  /** The agent asked him to approve or deny something: his choice and when he made it (none yet: still waiting on him). */
+  ask?: { choice?: 'approve' | 'deny'; at?: number }
 }
 
 /** A planning object on the board, outside any HTML file: steps, notes, sections, media, links and the arrows between them. */
@@ -57,7 +59,12 @@ export interface Board {
   designs: Design[]
   comments: Comment[]
   items?: Item[]
+  notes?: Record<string, string> // how to use a design or a clip, by design id or item id: the file's <file>.md beside it
+  archived?: ArchivedSection[]
 }
+
+/** A section put away: off the canvas and not loaded. Its files stay where they are. */
+export interface ArchivedSection { id: string; name: string; at: number; folders: string[]; designs: number; items: number }
 
 /** One change to an element in the source. `sid` is the element's index in document order. */
 export type Edit =
@@ -67,5 +74,9 @@ export type Edit =
   | { kind: 'remove'; sid: number }
   | { kind: 'duplicate'; sid: number }
   | { kind: 'insert'; parent: number; html: string }
+  // group: the elements (siblings) move, in file order, into a new element `open` (its start tag) placed where the last of them was
+  | { kind: 'wrap'; sids: number[]; open: string }
+  // ungroup: the element is replaced by what is inside it
+  | { kind: 'unwrap'; sid: number }
 
 export const SIZES: Record<string, [number, number]> = { '4x5': [1080, 1350], '9x16': [1080, 1920], '1x1': [1080, 1080] }

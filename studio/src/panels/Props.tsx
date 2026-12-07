@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteSelection, duplicate, finishEditing, flush, moveProps, mover, removeDesign, revert, selectParent, selectionHost, setAttr, style, styleSelection, zOrder } from '../commands'
-import { boxOf, cssColor, docOf, elOf, frames, isPage, isTextLeaf, label, sidOf, toCss } from '../dom'
+import { align, deleteSelection, duplicate, groupSelection, ungroupSelection, finishEditing, flush, moveProps, mover, removeDesign, revert, selectParent, selectionHost, setAttr, style, styleSelection, zOrder } from '../commands'
+import { boxOf, cssColor, docOf, elOf, frames, isPage, isTextLeaf, label, parentSel, sidOf, toCss } from '../dom'
 import { AiButtons } from './AiDialog'
 import { copyRef, frameRef } from '../refs'
 import { exportDesign, saveLayout, settled, upload } from '../net'
 import { startSlicing } from '../canvas/Slices'
-import { get, set, toast, useStore } from '../store'
+import { get, set, exported, toast, useStore } from '../store'
 import { Btn, Color, Icon, Num, Section, Select } from '../ui'
 
 // Web fonts are offered only in files that load them; anywhere else they would silently render as a fallback.
@@ -77,7 +77,7 @@ function ExportBox({ design }: { design: string }) {
       flush()
       await settled(design)
       const r = await exportDesign(design, scale, format)
-      if (r.path) { setLast(r.path); toast(`Exported ${r.width}×${r.height}`) } else toast(r.error || 'Export failed')
+      if (r.path) { setLast(r.path); exported(r.path, `Exported ${r.width}×${r.height}`) } else toast(r.error || 'Export failed')
     } finally { setBusy(false) }
   }
   return (
@@ -88,7 +88,7 @@ function ExportBox({ design }: { design: string }) {
         <button className="primary" disabled={busy} onClick={run}>{busy ? 'Rendering…' : 'Export'}</button>
       </div>
       <button className="ghost" title="Mark parts of this design and export each as its own picture (for Klaviyo)" onClick={() => startSlicing(design)}>Slice for export…</button>
-      {last && <p className="hint path">{last}</p>}
+      {last && <p className="hint path">{last.replace(/^\/Users\/[^/]+\//, '~/')} <button className="link-btn" onClick={() => fetch('/api/reveal', { method: 'POST', body: JSON.stringify({ board: get().board, path: last }) })}>Show in Finder</button></p>}
     </Section>
   )
 }
@@ -252,18 +252,25 @@ function VectorPanel({ design, els, dots }: { design: string; els: HTMLElement[]
 /** A drop shadow: box-shadow on boxes and pictures, a drop-shadow filter on drawings (it follows their shape). */
 function ShadowPanel({ design, els }: { design: string; els: HTMLElement[] }) {
   const el = els[0]
-  const svg = el.tagName.toLowerCase() === 'svg' || el.tagName === 'IMG'
   const cs = getComputedStyle(el)
-  const cur = svg ? (cs.filter.match(/drop-shadow\(([^)]*\)[^)]*)\)/)?.[1] || '') : cs.boxShadow !== 'none' ? cs.boxShadow : ''
+  // Like Figma: a shadow falls from what you see. Text gets a text shadow; a picture, a vector or a box with no fill or
+  // border shadows its contents; only a box you can see gets a box shadow (on a see-through box that one would be invisible).
+  const bare = (cssColor(cs.backgroundColor).alpha === 0) && (!cs.backgroundImage || cs.backgroundImage === 'none') && !(parseFloat(cs.borderTopWidth) > 0)
+  const mode: 'text' | 'filter' | 'box' = el.tagName.toLowerCase() === 'svg' || el.tagName === 'IMG' ? 'filter' : isTextLeaf(el) && bare ? 'text' : bare && el.children.length ? 'filter' : 'box'
+  const fromFilter = cs.filter.match(/drop-shadow\(([^)]*\)[^)]*)\)/)?.[1] || ''
+  const cur = (mode === 'text' && cs.textShadow !== 'none' ? cs.textShadow : '') || (mode !== 'box' ? fromFilter : '') || (cs.boxShadow !== 'none' ? cs.boxShadow : '')
   const nums = (cur.match(/-?\d+(\.\d+)?px/g) || []).map((v) => parseFloat(v))
   const colorStr = cur.match(/rgba?\([^)]*\)/)?.[0] || 'rgba(0, 0, 0, 0.35)'
   const col = cssColor(colorStr)
   const [x, y, blur] = [nums[0] ?? 0, nums[1] ?? 8, nums[2] ?? 24]
   const write = (v: { x: number; y: number; blur: number; color: string } | null) => {
-    if (svg) {
-      const rest = cs.filter === 'none' ? '' : cs.filter.replace(/drop-shadow\((?:[^()]|\([^()]*\))*\)/g, '').trim()
-      style(design, els, { filter: v ? `${rest} drop-shadow(${v.x}px ${v.y}px ${v.blur}px ${v.color})`.trim() : rest || null }, true)
-    } else style(design, els, { 'box-shadow': v ? `${v.x}px ${v.y}px ${v.blur}px ${v.color}` : null }, true)
+    const sh = v ? `${v.x}px ${v.y}px ${v.blur}px ${v.color}` : null
+    const rest = cs.filter === 'none' ? '' : cs.filter.replace(/drop-shadow\((?:[^()]|\([^()]*\))*\)/g, '').trim()
+    // one shadow at a time: switching kind (an old box shadow on text, say) clears the other
+    const props: Record<string, string | null> = { 'box-shadow': mode === 'box' ? sh : null }
+    if (mode === 'text' || cs.textShadow !== 'none') props['text-shadow'] = mode === 'text' ? sh : null
+    if (mode === 'filter' || fromFilter) props.filter = mode === 'filter' && sh ? `${rest} drop-shadow(${sh})`.trim() : rest || null
+    style(design, els, props, true)
   }
   return (
     <Section title="Shadow" action={cur
@@ -281,13 +288,74 @@ function ShadowPanel({ design, els }: { design: string; els: HTMLElement[] }) {
   )
 }
 
+/** Glass, as in Figma: a box that frosts what is behind it, tinted, with light catching its face and its edge.
+ *  Frost is the backdrop blur, Light a sheen across the face from the light's angle, Edge the rim's brightness. */
+type GlassV = { frost: number; sat: number; bright: number; light: number; angle: number; edge: number }
+const SHEEN = /^linear-gradient\((-?[\d.]+)deg, rgba\(255, 255, 255, ([\d.]+)\) 0%, rgba\(255, 255, 255, 0\) 65%\)$/
+const GLASS_PRESETS: { name: string; tint: string; v: GlassV }[] = [
+  { name: 'Clear', tint: 'rgba(255, 255, 255, 0.08)', v: { frost: 6, sat: 1.4, bright: 1.05, light: 25, angle: 135, edge: 45 } },
+  { name: 'Frosted', tint: 'rgba(255, 255, 255, 0.16)', v: { frost: 22, sat: 1.3, bright: 1.05, light: 18, angle: 135, edge: 38 } },
+  { name: 'Dark', tint: 'rgba(15, 12, 10, 0.32)', v: { frost: 24, sat: 1.2, bright: 0.85, light: 10, angle: 135, edge: 22 } },
+]
+function GlassPanel({ design, els, dots }: { design: string; els: HTMLElement[]; dots: readonly (readonly [string, string])[] }) {
+  const el = els[0]
+  const cs = getComputedStyle(el)
+  const bf = cs.backdropFilter || 'none'
+  const on = bf !== 'none' && /blur\(/.test(bf)
+  const num = (re: RegExp, d: number) => { const m = bf.match(re); return m ? parseFloat(m[1]) : d }
+  const sheen = cs.backgroundImage.match(SHEEN)
+  const otherImage = cs.backgroundImage !== 'none' && !sheen
+  const edgeA = cssColor(cs.borderTopColor).alpha
+  const cur: GlassV = { frost: num(/blur\(([\d.]+)px\)/, 0), sat: num(/saturate\(([\d.]+)\)/, 1), bright: num(/brightness\(([\d.]+)\)/, 1),
+    light: sheen ? Math.round(parseFloat(sheen[2]) * 100) : 0, angle: sheen ? Math.round(parseFloat(sheen[1])) : 135, edge: parseFloat(cs.borderTopWidth) > 0 ? Math.round(edgeA * 100) : 0 }
+  const tint = cssColor(cs.backgroundColor)
+  const props = (v: GlassV): Record<string, string | null> => {
+    const f = `blur(${v.frost}px) saturate(${v.sat}) brightness(${v.bright})`
+    const out: Record<string, string | null> = { 'backdrop-filter': f, '-webkit-backdrop-filter': f }
+    if (!otherImage) out['background-image'] = v.light > 0 ? `linear-gradient(${v.angle}deg, rgba(255, 255, 255, ${v.light / 100}) 0%, rgba(255, 255, 255, 0) 65%)` : null
+    if (v.edge > 0) { out['border-width'] = `${Math.max(1, parseFloat(cs.borderTopWidth) || 1.5)}px`; out['border-style'] = 'solid'; out['border-color'] = `rgba(255, 255, 255, ${v.edge / 100})` }
+    else out['border-color'] = 'transparent'
+    return out
+  }
+  const write = (v: Partial<GlassV>) => style(design, els, props({ ...cur, ...v }), true)
+  const preset = (p: (typeof GLASS_PRESETS)[number]) => style(design, els, { ...props(p.v), 'background-color': p.tint }, true)
+  const off = () => style(design, els, { 'backdrop-filter': 'none', '-webkit-backdrop-filter': 'none', ...(sheen ? { 'background-image': null } : {}) }, true)
+  return (
+    <Section title="Glass" action={on
+      ? <button className="mini" title="Remove the glass" onClick={off}>−</button>
+      : <button className="mini" title="Make this box glass" onClick={() => preset(GLASS_PRESETS[1])}>+</button>}>
+      {on ? <>
+        <div className="row tight layer-order">{GLASS_PRESETS.map((p) => <Btn key={p.name} title={`${p.name} glass`} onClick={() => preset(p)}>{p.name}</Btn>)}</div>
+        <div className="row">
+          <Num label="Frost" value={cur.frost} min={0} max={80} suffix="px" title="How much it blurs what is behind it" onChange={(v) => write({ frost: v })} />
+          <Num label="Color" value={Math.round(cur.sat * 100)} min={0} max={300} suffix="%" title="Saturation of what shows through" onChange={(v) => write({ sat: v / 100 })} />
+        </div>
+        <div className="row">
+          <Num label="Light" value={cur.light} min={0} max={100} suffix="%" title={otherImage ? 'This box already has a background image or gradient' : 'Light catching the face of the glass'} onChange={(v) => write({ light: v })} />
+          <Num label="Angle" value={cur.angle} min={-360} max={360} suffix="°" title="Where the light comes from" onChange={(v) => write({ angle: v })} />
+        </div>
+        <div className="row">
+          <Num label="Edge" value={cur.edge} min={0} max={100} suffix="%" title="Brightness of the glass's rim" onChange={(v) => write({ edge: v })} />
+          <Num label="Bright" value={Math.round(cur.bright * 100)} min={20} max={200} suffix="%" title="Darken or brighten what shows through" onChange={(v) => write({ bright: v / 100 })} />
+        </div>
+        <p className="hint">Tint</p>
+        <Color color={tint.color} alpha={tint.alpha} onChange={(c, a) => style(design, els, { 'background-color': toCss(c, a) }, true)} />
+        <div className="brand">{dots.map(([n, c]) => <button key={n} title={n} style={{ background: c }} onClick={() => style(design, els, { 'background-color': toCss(cssColor(c).color, tint.alpha || 0.2) }, true)} />)}</div>
+      </> : <p className="hint">Not glass. + makes it frosted glass.</p>}
+    </Section>
+  )
+}
+
 function Help() {
   return (
-    <Section title="How this works">
-      <p className="hint">Each frame is one of the agent's HTML files, shown live. Click anything to select it and drag it anywhere, inside a frame or out onto the board. Grab a frame by its name or its background to move the whole frame. Double-click copy to retype it. Changes save into the file, and the agent sees exactly what you changed.</p>
+    <Section title="Shortcuts">
       <dl className="keys">
         <dt>V / H</dt><dd>Move, pan</dd><dt>T</dt><dd>Add text</dd><dt>R / O</dt><dd>Add box, circle</dd><dt>C</dt><dd>Comment for the agent</dd>
         <dt>⌘ click</dt><dd>Select the exact element, even a background</dd><dt>⌫</dt><dd>Delete the element, or the frame</dd><dt>Esc</dt><dd>Select parent</dd><dt>Enter</dt><dd>Edit text</dd>
+        <dt>⇧ click</dt><dd>Add to the selection (or drag a box on a frame)</dd><dt>⌥ drag</dt><dd>Drag out a copy</dd>
+        <dt>⌘G / ⇧⌘G</dt><dd>Group, ungroup (double-click goes inside)</dd><dt>K</dt><dd>Scale tool: corners scale text and all</dd>
+        <dt>⌥A D W S</dt><dd>Align left, right, top, bottom</dd><dt>⌥H / ⌥V</dt><dd>Align centers</dd><dt>⌃⌥H / ⌃⌥V</dt><dd>Space evenly</dd>
+        <dt>Tab</dt><dd>Next piece (⇧Tab: previous)</dd><dt>⌥ hover</dt><dd>Measure distances</dd>
         <dt>⌘D</dt><dd>Duplicate</dd><dt>] / [</dt><dd>To front, to back</dd><dt>⇧1 / ⇧2</dt><dd>Fit all, fit selection</dd><dt>⌘Z</dt><dd>Undo</dd>
       </dl>
     </Section>
@@ -343,6 +411,10 @@ export function Props() {
           <Btn title="Duplicate (⌘D)" onClick={duplicate}><Icon name="group" /></Btn>
           <Btn title="Delete" onClick={deleteSelection}><Icon name="x" /></Btn>
         </div>
+        {!page && <div className="row tight layer-order">
+          <Btn title="Group (⌘G)" onClick={groupSelection}>Group</Btn>
+          {els.some((x) => x.hasAttribute('data-group')) && <Btn title="Ungroup (⇧⌘G)" onClick={ungroupSelection}>Ungroup</Btn>}
+        </div>}
         <div className="row tight layer-order">
           <Btn title="Bring to front ( ] )" onClick={() => zOrder('front')}>⤒ Front</Btn>
           <Btn title="Bring forward one ( ⌘] )" onClick={() => zOrder('forward')}>↑</Btn>
@@ -353,6 +425,14 @@ export function Props() {
       </Section>
 
       <Section title="Position">
+        {!page && <div className="row tight align-row">
+          {([['left', 'alignLeft', 'Align left (⌥A)'], ['hcenter', 'alignH', 'Align horizontal centers (⌥H)'], ['right', 'alignRight', 'Align right (⌥D)'], ['top', 'alignTop', 'Align top (⌥W)'], ['vcenter', 'alignV', 'Align vertical centers (⌥V)'], ['bottom', 'alignBottom', 'Align bottom (⌥S)']] as const).map(([a, ic, t]) =>
+            <Btn key={a} title={els.length > 1 ? t : `${t}, to the ${parentSel(design, el) ? 'group' : 'frame'}`} onClick={() => align(a)}><Icon name={ic} /></Btn>)}
+          {els.length > 2 && <>
+            <Btn title="Distribute horizontal spacing (⌃⌥H)" onClick={() => align('hspace')}><Icon name="distH" /></Btn>
+            <Btn title="Distribute vertical spacing (⌃⌥V)" onClick={() => align('vspace')}><Icon name="distV" /></Btn>
+          </>}
+        </div>}
         {page ? <p className="hint">Drag it anywhere on the page. The agent folds your moves back into the layout.</p> : <div className="row">
           <Num label="X" value={at.x} onChange={(v) => moveTo(v, null)} />
           <Num label="Y" value={at.y} onChange={(v) => moveTo(null, v)} />
@@ -369,6 +449,12 @@ export function Props() {
           <Num label="Opacity" value={Math.round(parseFloat(cs.opacity) * 100)} min={0} max={100} suffix="%" onChange={(v) => st({ opacity: v >= 100 ? null : String(v / 100) })} />
           <Num label="Layer" title="z-index: higher sits in front" value={parseInt(cs.zIndex) || 0} onChange={(v) => st({ 'z-index': String(Math.round(v)), ...(cs.position === 'static' ? { position: 'relative' } : {}) })} />
         </div>
+        {!img && !text && el.children.length > 0 && (
+          <div className="row tight">
+            <Btn title="Clip content: hide whatever reaches past this box's edges, as in Figma" active={cs.overflow === 'hidden' || cs.overflow === 'clip'}
+              onClick={() => st({ overflow: cs.overflow === 'hidden' || cs.overflow === 'clip' ? null : 'hidden' })}>Clip content</Btn>
+          </div>
+        )}
       </Section>
 
       {text && (
@@ -419,6 +505,7 @@ export function Props() {
       )}
 
       {!page && (el.tagName.toLowerCase() === 'svg' ? <VectorPanel design={design} els={els} dots={dots} /> : <StrokePanel design={design} els={els} dots={dots} text={text} />)}
+      {!page && !img && !text && el.tagName.toLowerCase() !== 'svg' && <GlassPanel design={design} els={els} dots={dots} />}
       {!page && <ShadowPanel design={design} els={els} />}
       {els.length === 1 && <InlineCss key={`${design}:${sel.sids[0]}:${line}`} design={design} el={el} />}
       {f && <ExportBox key={design} design={design} />}

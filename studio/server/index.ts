@@ -16,6 +16,7 @@ import { planOf } from './plan'
 import { AiError, runAi, sizeOf, type AiOp } from './ai'
 import { loadPresets, runGrade, savePresets, type Grade, type Presets } from './grades'
 import * as hfmcp from './hfmcp'
+import { updater } from './update'
 
 const PORT = Number(process.env.STUDIO_PORT || 4517)
 // A loaded board nobody has looked at or called for this long is dropped from memory (see `sweep`).
@@ -24,7 +25,8 @@ const HOME = os.homedir()
 // The editor's own state (board list, layouts, baselines, version history) lives on the local
 // disk, never in a cloud-synced folder: those can hand back files slowly or not at all.
 const ROOT = process.env.STUDIO_DIR || path.join(HOME, 'Library/Application Support/Studio')
-const EXPORTS = process.env.STUDIO_EXPORTS || path.join(ROOT, 'exports')
+const EXPORTS = process.env.STUDIO_EXPORTS || (process.env.STUDIO_DIR ? path.join(ROOT, 'exports') : path.join(HOME, 'Downloads'))   // exports land straight in Downloads
+const BOOT = Date.now() // tells the editor that Studio restarted (after an update)
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 fs.mkdirSync(path.join(ROOT, 'boards'), { recursive: true })
 
@@ -46,7 +48,10 @@ const safeName = (n: string) => /^[\w .()&,-]{1,80}$/.test(n) && !n.startsWith('
 
 interface Layout { x: number; y: number; w: number; h: number; width?: number; title?: string }
 /** `seen`: the rev of each design as the server last saw it, so a file changed while Studio was closed is not mistaken for hand edits. */
-interface State { designs: Record<string, Layout>; comments: Comment[]; seen?: Record<string, string>; items?: Item[]; slices?: Record<string, Slice[]> }
+interface State { designs: Record<string, Layout>; comments: Comment[]; seen?: Record<string, string>; items?: Item[]; slices?: Record<string, Slice[]>; archived?: Archived[] }
+/** A section put away: off the canvas, its files not loaded or watched, everything kept to put it back exactly. `folders`: design
+ *  paths hidden from the board (a folder ends with /, so new files in it stay hidden too). The files never move. */
+interface Archived { id: string; name: string; at: number; folders: string[]; designs: Record<string, Layout>; items: Item[]; comments: Comment[] }
 /** A slice: a part of a design exported as its own picture (emails are rebuilt in Klaviyo from these). Artboard coordinates. */
 interface Slice { id: string; name: string; x: number; y: number; w: number; h: number }
 interface Src { text: string; rev: string; mtime: number; size: number }
@@ -67,6 +72,8 @@ interface Rt {
   scanning: boolean
   used: number // when it was last asked for
   busy: number // requests still working on it
+  notes: Record<string, string> // the how-to-use notes beside designs and media (<file>.md), by design id or item id
+  notesSig: string
 }
 const boards = new Map<string, Rt>()
 let presence: { board: string; design: string | null; sids: number[]; at: number } | null = null
@@ -74,7 +81,7 @@ let presence: { board: string; design: string | null; sids: number[]; at: number
 const LOOSE = 'loose'
 const isLoose = (id: string) => id.startsWith(LOOSE + '/') || id.split('/')[1] === LOOSE // (a task folder's own loose/ on a permanent board)
 const SKIP_DIRS = new Set(['node_modules', 'shared', 'final', 'studio-assets', 'html-archive'])
-function listHtml(root: string): string[] {
+function listHtml(root: string, hidden: string[] = []): string[] {
   const out: string[] = []
   const walk = (rel: string, depth: number) => {
     let entries: fs.Dirent[]
@@ -89,7 +96,7 @@ function listHtml(root: string): string[] {
       if (e.name.startsWith('.') || e.name.startsWith('_')) continue
       const p = rel ? `${rel}/${e.name}` : e.name
       if (e.isDirectory()) { if (depth < 5 && !SKIP_DIRS.has(e.name)) walk(p, depth + 1) }
-      else if (e.name.toLowerCase().endsWith('.html')) out.push(p)
+      else if (e.name.toLowerCase().endsWith('.html') && !hidden.some((h) => p === h || (h.endsWith('/') && p.startsWith(h)))) out.push(p)
     }
   }
   walk('', 0)
@@ -134,7 +141,34 @@ function flush(rt: Rt) {
 }
 /** The board as plain language for agents (plan.md beside state.json). */
 function writePlan(rt: Rt) {
-  try { fs.writeFileSync(path.join(rt.dir, 'plan.md'), planOf(rt.name, rt.root, payload(rt))) } catch (e) { console.error('plan.md:', (e as Error).message) }
+  try {
+    const b = payload(rt), plan = planOf(rt.name, rt.root, b)
+    fs.writeFileSync(path.join(rt.dir, 'plan.md'), plan)
+    // the same, as INDEX.md in the board's own folder: an agent that lands in the folder sees what it is
+    writeIfChanged(path.join(rt.root, 'INDEX.md'), INDEX_HEAD(rt.name) + plan)
+    // an archived folder says so, for an agent that opens it directly
+    for (const a of rt.state.archived || []) for (const f of a.folders) if (f.endsWith('/') && fs.existsSync(path.join(rt.root, f)))
+        writeIfChanged(path.join(rt.root, f, 'INDEX.md'), `# ${f.slice(0, -1)} (archived)\n\nPut away from the board "${rt.name}" on ${new Date(a.at).toDateString()} with the section "${a.name}". It is not on the canvas and Studio does not load it. The files here are unchanged and still usable. Put it back: studio unarchive "${rt.name}" "${a.name}"\n`)
+    // a permanent board: each task folder gets its own part, so an agent sent to that folder is not lost either
+    if (readReg().find((r) => r.name === rt.name)?.permanent) {
+      const secs = (b.items || []).filter((i) => i.kind === 'section')
+      const homeOf = (x: { x: number; y: number; w: number; h: number }) => { const cx = x.x + x.w / 2, cy = x.y + x.h / 2; return secs.filter((t) => cx >= t.x && cx <= t.x + t.w && cy >= t.y && cy <= t.y + t.h).sort((m, n) => m.w * m.h - n.w * n.h)[0] }
+      const tops = new Set(b.designs.filter((d) => d.id.includes('/')).map((d) => d.id.split('/')[0]))
+      for (const s of secs) if (s.text && fs.existsSync(path.join(rt.root, s.text))) tops.add(s.text)
+      for (const top of tops) {
+        if (top === LOOSE || !fs.statSync(path.join(rt.root, top)).isDirectory()) continue
+        const s = secs.find((x) => x.text === top)
+        const part: Board = { ...b, designs: b.designs.filter((d) => d.id.startsWith(top + '/')), items: s ? (b.items || []).filter((i) => i.id === s.id || (i.kind !== 'section' && i.kind !== 'arrow' && homeOf(i) === s)) : [], archived: [] }
+        part.items = [...part.items!, ...(b.items || []).filter((i) => i.kind === 'arrow' && part.items!.some((x) => x.id === i.from || x.id === i.to))]
+        writeIfChanged(path.join(rt.root, top, 'INDEX.md'), `<!-- Part of the board "${rt.name}"; the whole board: ../INDEX.md -->\n` + INDEX_HEAD(rt.name) + planOf(`${rt.name} › ${top}`, rt.root, part))
+      }
+    }
+  } catch (e) { console.error('plan.md:', (e as Error).message) }
+}
+const INDEX_HEAD = (name: string) => `<!-- Written by Studio from the board "${name}". Do not edit: it is rewritten whenever the board changes. Edit the designs, or a design's notes file (<file>.md). Full CLI: studio help -->\n`
+function writeIfChanged(file: string, text: string) {
+  try { if (fs.readFileSync(file, 'utf8') === text) return } catch { /* new */ }
+  fs.writeFileSync(file, text)
 }
 const rangeOf = (res: http.ServerResponse) => (res.req as http.IncomingMessage | undefined)?.headers.range
 function log(rt: Rt, by: string, design: string, notes: string[]) {
@@ -166,14 +200,16 @@ function placeInSection(rt: Rt, id: string): Layout | null {
   if (!boxes.length) return { x: 300, y: 300, w, h }
   return { x: Math.min(...boxes.map((b) => b.x)) + 300, y: Math.max(...boxes.map((b) => b.y + b.h)) + 1100, w, h }
 }
-/** Grow (never shrink) the section named after a design's folder so it holds the design. Makes it if missing. */
-function fitSection(rt: Rt, id: string): boolean {
+/** Grow (never shrink) the section named after a design's folder so it holds the design. Makes it if missing.
+ *  `inside`: only when the design already sits in that section (it got bigger); a design dragged out stays out (Dec 3). */
+function fitSection(rt: Rt, id: string, inside = false): boolean {
   const top = id.includes('/') ? id.split('/')[0] : '', d = rt.state.designs[id]
   if (!top || !d || !(readReg().find((r) => r.name === rt.name)?.permanent || rt.state.items?.some((i) => i.kind === 'section'))) return false
   rt.state.items ??= []
   const items = rt.state.items
   const PAD = 300
   let s = items.find((i) => i.kind === 'section' && i.text === top)
+  if (inside) { const cx = d.x + d.w / 2, cy = d.y + d.h / 2; if (!s || cx < s.x || cx > s.x + s.w || cy < s.y || cy > s.y + s.h) return false }
   if (!s) { s = { id: 'sec_' + crypto.randomBytes(3).toString('hex'), kind: 'section', text: top, x: d.x - PAD, y: d.y - PAD, w: d.w + 2 * PAD, h: d.h + 2 * PAD } as Item; items.unshift(s); return true } // (first: drawn under everything)
   const x0 = Math.min(s.x, d.x - PAD), y0 = Math.min(s.y, d.y - PAD), x1 = Math.max(s.x + s.w, d.x + d.w + PAD), y1 = Math.max(s.y + s.h, d.y + d.h + PAD)
   if (x0 === s.x && y0 === s.y && x1 === s.x + s.w && y1 === s.y + s.h) return false
@@ -249,7 +285,7 @@ function fresh(rt: Rt, id: string) {
 }
 
 async function scanOnce(rt: Rt, first: boolean, force?: Set<string>) {
-  const files = listHtml(rt.root)
+  const files = listHtml(rt.root, hiddenOf(rt))
   const seen = new Set(files)
   let listChanged = false
   for (const id of files) {
@@ -280,7 +316,10 @@ async function scanOnce(rt: Rt, first: boolean, force?: Set<string>) {
     if (!first) log(rt, 'agent', id, ['new design file'])
   }
   for (const id of [...rt.src.keys()]) if (!seen.has(id)) { rt.src.delete(id); listChanged = true }
+  const notesChanged = readNotes(rt)
   if (listChanged && !first) broadcast(rt, { type: 'board', board: payload(rt) })
+  else if (notesChanged && !first) broadcast(rt, { type: 'notes', notes: rt.notes })
+  if (first || listChanged || notesChanged) writePlan(rt)
 }
 
 const loading = new Map<string, Promise<Rt>>()
@@ -300,7 +339,7 @@ async function loadNew(name: string): Promise<Rt> {
   fs.mkdirSync(dir, { recursive: true })
   const sp = path.join(dir, 'state.json')
   const state: State = fs.existsSync(sp) ? JSON.parse(fs.readFileSync(sp, 'utf8')) : { designs: {}, comments: [] }
-  const rt: Rt = { name, root: reg.root, dir, state, src: new Map(), clients: new Set(), undo: [], redo: [], saveTimer: null, baseRev: new Map(), scanning: false, used: Date.now(), busy: 0 }
+  const rt: Rt = { name, root: reg.root, dir, state, src: new Map(), clients: new Set(), undo: [], redo: [], saveTimer: null, baseRev: new Map(), scanning: false, used: Date.now(), busy: 0, notes: {}, notesSig: '' }
   await scan(rt, true)
   boards.set(name, rt)
   return rt
@@ -328,7 +367,29 @@ function release(res: http.ServerResponse) {
 }
 
 const designOf = (rt: Rt, id: string): Design => ({ id, ...rt.state.designs[id], ...(isLoose(id) ? { loose: true } : {}), rev: rt.src.get(id)!.rev, dirty: baseRevOf(rt, id) !== rt.src.get(id)!.rev })
-const payload = (rt: Rt): Board => ({ name: rt.name, root: rt.root, designs: [...rt.src.keys()].map((id) => designOf(rt, id)), comments: rt.state.comments, items: rt.state.items || [] })
+const payload = (rt: Rt): Board => ({ name: rt.name, root: rt.root, designs: [...rt.src.keys()].map((id) => designOf(rt, id)), comments: rt.state.comments, items: rt.state.items || [], notes: rt.notes,
+  archived: (rt.state.archived || []).map((a) => ({ id: a.id, name: a.name, at: a.at, folders: a.folders, designs: Object.keys(a.designs).length, items: a.items.length })) })
+
+// ---------- notes: how to use a design or a clip, beside its file ----------
+/** The notes file of a design (its id) or of a media item (its src): the same path with .md added. */
+const notesFile = (rt: Rt, rel: string) => path.join(rt.root, rel + '.md')
+function noteKeys(rt: Rt): [string, string][] {
+  const out: [string, string][] = [...rt.src.keys()].map((id) => [id, id])
+  for (const i of rt.state.items || []) if (i.src && (i.kind === 'image' || i.kind === 'video' || i.kind === 'file')) out.push([i.id, i.src])
+  return out
+}
+/** Read every notes file again. True when anything changed. */
+function readNotes(rt: Rt): boolean {
+  const next: Record<string, string> = {}
+  for (const [key, rel] of noteKeys(rt)) {
+    try { const t = fs.readFileSync(notesFile(rt, rel), 'utf8'); if (t.trim()) next[key] = t } catch { /* none */ }
+  }
+  const sig = JSON.stringify(next)
+  if (sig === rt.notesSig) return false
+  rt.notes = next; rt.notesSig = sig
+  return true
+}
+const hiddenOf = (rt: Rt) => (rt.state.archived || []).flatMap((a) => a.folders)
 
 function findDesign(rt: Rt, q: string): string {
   if (rt.src.has(q)) return q
@@ -451,6 +512,14 @@ function diffDesign(rt: Rt, id: string): string {
 }
 
 // ---------- headless render ----------
+/** Stills are made two at a time, so opening a big board never starts a hundred renders at once. */
+let thumbRunning = 0
+const thumbWaiting: (() => void)[] = []
+async function thumbQueue<T>(job: () => Promise<T>): Promise<T> {
+  if (thumbRunning >= 2) await new Promise<void>((r) => thumbWaiting.push(r))
+  thumbRunning++
+  try { return await job() } finally { thumbRunning--; thumbWaiting.shift()?.() }
+}
 let browserP: Promise<import('playwright').Browser> | null = null
 async function getBrowser() {
   const { chromium } = await import('playwright')
@@ -501,7 +570,7 @@ async function exportSlices(rt: Rt, id: string, o: { scale?: number; format?: Fo
   const width = (declared && (!lay?.width || lay.width === 1200) ? declared : lay?.width) || 1080
   // named after the design's folder (index.html) or file, without the ad ratio tags
   const parts = id.replace(/\.html$/i, '').split('/'), stem = (parts.length > 1 && /^index/i.test(parts[parts.length - 1]) ? parts[parts.length - 2] : parts[parts.length - 1]).replace(/[^\w.-]+/g, '-')
-  const dir = o.out ? tilde(o.out) : path.join(EXPORTS, rt.name, `${stem}-slices`)
+  const dir = o.out ? tilde(o.out) : path.join(EXPORTS, `${stem}-slices`)
   await fsp.mkdir(dir, { recursive: true })
   // last time's pictures go, so a removed slice does not linger beside the new set
   for (const f of await fsp.readdir(dir)) if (new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-\\d\\d.*\\.(png|jpg)$`).test(f)) await fsp.rm(path.join(dir, f))
@@ -538,7 +607,7 @@ function exportName(id: string, scale: number, format: Format) {
 async function exportDesign(rt: Rt, id: string, o: { scale?: number; format?: Format; quality?: number; width?: number; out?: string }) {
   const r = await render(rt, id, o)
   const name = exportName(id, o.scale || 1, o.format || 'png')
-  let target = o.out ? tilde(o.out) : path.join(EXPORTS, rt.name, name)
+  let target = o.out ? tilde(o.out) : path.join(EXPORTS, name)
   if (!/\.(png|jpe?g|pdf)$/i.test(target)) target = path.join(target, name)
   await fsp.mkdir(path.dirname(target), { recursive: true })
   await fsp.writeFile(target, r.buf)
@@ -695,7 +764,17 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   const p = url.pathname
   const q = url.searchParams
   const post = req.method === 'POST'
-  if (p === '/api/health') return json(res, { ok: true, root: ROOT, port: PORT, mode: 'html' }), true
+  if (p === '/api/health') return json(res, { ok: true, root: ROOT, port: PORT, mode: 'html', boot: BOOT }), true
+  if (p === '/api/update') {
+    // GET: is a newer Studio waiting on GitHub; POST {check}: look now; POST: update and restart
+    if (!post) return json(res, update.info), true
+    const b = await bodyJson(req)
+    if (b.check) return json(res, await update.check()), true
+    const r = await update.apply()
+    json(res, { ...r, restarting: r.ok })
+    if (r.ok) { console.log('updated from GitHub: restarting'); update.restart(path.join(os.tmpdir(), 'studio.log'), shutdown) }
+    return true
+  }
   if (p === '/api/boards' && !post) return json(res, { aliases: Object.fromEntries(Object.entries(aliases()).map(([k, v]) => [k, v.board])), boards: readReg().map((r) => ({ ...r, exists: fs.existsSync(r.root), loaded: boards.has(r.name), viewers: boards.get(r.name)?.clients.size || 0, empty: emptyBoard(r) })) }), true
   if (p === '/api/boards' && post) {
     const b = await bodyJson(req)
@@ -816,8 +895,9 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (p === '/api/layout' && post) {
     for (const d of b.designs || []) if (rt.state.designs[d.id]) Object.assign(rt.state.designs[d.id], Object.fromEntries(Object.entries(d).filter(([k, v]) => (['x', 'y', 'w', 'h', 'width'].includes(k) && typeof v === 'number') || (k === 'title' && typeof v === 'string'))))
     if ((b.designs || []).some((d: { title?: string }) => typeof d.title === 'string')) broadcast(rt, { type: 'board', board: payload(rt) })
-    // real sizes (or a move) can push a design past its section's edge: the section grows to hold it
-    if ((b.designs || []).map((d: { id: string }) => fitSection(rt, d.id)).some(Boolean)) broadcast(rt, { type: 'items', items: rt.state.items || [] })
+    // a design that got bigger can poke past the edge of the section it sits in: that section grows to hold it.
+    // A move never does: like Figma, a frame dragged out of a section is out of it, on the bare board (Dec 3).
+    if (!Array.isArray(b.from) && (b.designs || []).filter((d: { w?: number; h?: number }) => d.w != null || d.h != null).map((d: { id: string }) => fitSection(rt, d.id, true)).some(Boolean)) broadcast(rt, { type: 'items', items: rt.state.items || [] })
     saveState(rt)
     if (Array.isArray(b.from)) {
       const moves = (b.from as { id: string; x: number; y: number }[]).filter((f) => rt.state.designs[f.id]).map((f) => ({ id: f.id, from: { x: f.x, y: f.y }, to: { x: rt.state.designs[f.id].x, y: rt.state.designs[f.id].y } })).filter((m) => m.from.x !== m.to.x || m.from.y !== m.to.y)
@@ -844,6 +924,112 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     return json(res, { ok: true, count: ids.length }), true
   }
   if (p === '/api/plan') return text(res, planOf(rt.name, rt.root, payload(rt))), true
+  if (p === '/api/archive' && post) {
+    // put a section away: what is inside it leaves the canvas and is no longer loaded; the files stay where they are
+    const items = rt.state.items || []
+    // or chosen frames (and planning objects) put away on their own: { designs: [ids], items?: [ids], name? }
+    const pick = Array.isArray(b.designs) ? (b.designs as string[]).filter((d) => rt.src.has(d)) : null
+    if (pick && !pick.length) throw new HttpError(400, 'none of those designs is on the board')
+    const sec = pick ? null : items.find((i) => i.kind === 'section' && (i.id === b.section || (!!b.name && i.text === b.name)))
+    if (!pick && !sec) throw new HttpError(400, 'no such section')
+    // what belongs to it: whatever sits in it (its innermost section), as on the board; a frame dragged out is not
+    // archived with it, whatever its folder (Dec 3)
+    const secs = items.filter((i) => i.kind === 'section')
+    const homeOf = (x: { x: number; y: number; w: number; h: number }) => { const cx = x.x + x.w / 2, cy = x.y + x.h / 2; return secs.filter((t) => cx >= t.x && cx <= t.x + t.w && cy >= t.y && cy <= t.y + t.h).sort((m, n) => m.w * m.h - n.w * n.h)[0] }
+    const ids = pick || [...rt.src.keys()].filter((d) => !!rt.state.designs[d] && homeOf(rt.state.designs[d]) === sec)
+    const chosen = new Set(Array.isArray(b.items) ? (b.items as string[]) : [])
+    const take = new Set(items.filter((i) => pick ? chosen.has(i.id) && i.kind !== 'section' : i.id === sec!.id || (i.kind !== 'arrow' && i.kind !== 'section' && homeOf(i) === sec)).map((i) => i.id))
+    for (const i of items) if (i.attach && take.has(i.attach)) take.add(i.id)
+    for (const i of items) if (i.kind === 'arrow' && ((i.from && (take.has(i.from) || ids.includes(i.from))) || (i.to && (take.has(i.to) || ids.includes(i.to))))) take.add(i.id)
+    // a whole folder when every design of it is inside (new files in it stay hidden too), else the files one by one
+    const folders: string[] = []
+    for (const d of ids) {
+      const top = d.includes('/') ? d.split('/')[0] + '/' : ''
+      const whole = top && top !== LOOSE + '/' && [...rt.src.keys()].filter((x) => x.startsWith(top)).every((x) => ids.includes(x))
+      const f = whole ? top : d
+      if (!folders.includes(f)) folders.push(f)
+    }
+    const gone = new Set([...ids, ...take])
+    // chosen frames: named for the folder they share ("5 frames from Batch 07 BF by Avatar"), unless a name is given
+    const common = pick ? pick.map((d) => d.split('/')[0]).every((t, _, a) => t === a[0] && pick[0].includes('/')) ? pick[0].split('/')[0] : '' : ''
+    const label = pick ? String(b.name || '').trim() || `${pick.length === 1 ? (rt.state.designs[pick[0]]?.title || pick[0].replace(/\/index(-9x16)?\.html$/, '$1').replace(/\.html$/, '').split('/').pop()) : `${pick.length} frames`}${common ? ` from ${common}` : ''}` : ''
+    const rec: Archived = { id: 'ar_' + crypto.randomBytes(3).toString('hex'), name: pick ? label : sec!.text || 'Section', at: Date.now(), folders,
+      designs: Object.fromEntries(ids.map((d) => [d, rt.state.designs[d]])), items: items.filter((i) => take.has(i.id)),
+      comments: rt.state.comments.filter((c) => gone.has(c.design) || (!!c.item && gone.has(c.item))) }
+    rt.state.items = items.filter((i) => !take.has(i.id))
+    rt.state.comments = rt.state.comments.filter((c) => !rec.comments.includes(c))
+    for (const d of ids) { delete rt.state.designs[d]; rt.src.delete(d) }
+    rt.undo = rt.undo.filter((u) => !gone.has(u.design) && !u.items); rt.redo = rt.redo.filter((u) => !gone.has(u.design) && !u.items)
+    ;(rt.state.archived ??= []).push(rec)
+    log(rt, b.by || 'user', '*', [`archived ${pick ? '' : 'section '}"${rec.name}" (${ids.length} designs, ${rec.items.length} board objects)`])
+    readNotes(rt); saveState(rt); writePlan(rt)
+    broadcast(rt, { type: 'board', board: payload(rt) })
+    return json(res, { ok: true, archived: { id: rec.id, name: rec.name, designs: ids.length, items: rec.items.length, folders } }), true
+  }
+  if (p === '/api/unarchive' && post) {
+    const list = rt.state.archived || []
+    const rec = list.find((a) => a.id === b.id || a.name === b.id || a.name === b.name)
+    if (!rec) throw new HttpError(400, 'nothing archived by that name')
+    rt.state.archived = list.filter((a) => a !== rec)
+    Object.assign(rt.state.designs, rec.designs)
+    const have = new Set((rt.state.items || []).map((i) => i.id))
+    rt.state.items = [...rec.items.filter((i) => i.kind === 'section' && !have.has(i.id)), ...(rt.state.items || []), ...rec.items.filter((i) => i.kind !== 'section' && !have.has(i.id))]
+    rt.state.comments.push(...rec.comments)
+    // the "archived" note in each folder goes (a permanent board writes the folder's real INDEX.md again below)
+    for (const f of rec.folders) if (f.endsWith('/')) { const ix = path.join(rt.root, f, 'INDEX.md'); try { if (/^# .*\(archived\)/.test(fs.readFileSync(ix, 'utf8'))) fs.rmSync(ix) } catch { /* none */ } }
+    await scan(rt, true)
+    log(rt, b.by || 'user', '*', [`restored section "${rec.name}" from the archive`])
+    readNotes(rt); saveState(rt); writePlan(rt)
+    broadcast(rt, { type: 'board', board: payload(rt) })
+    return json(res, { ok: true, restored: rec.name }), true
+  }
+  if (p === '/api/notes') {
+    // { key: design id or item id, or target: a design name or a media file's path; text }: read, or write (empty text: remove) its notes file
+    const key = String(b.key || q.get('key') || ''), target = String(b.target || q.get('target') || '')
+    const media = (rt.state.items || []).filter((i) => i.src)
+    let rel = rt.src.has(key) ? key : media.find((i) => i.id === key)?.src
+    if (!rel && target) {
+      const t = target.startsWith(rt.root + '/') ? target.slice(rt.root.length + 1) : target
+      rel = media.find((i) => i.src === t)?.src || media.find((i) => i.src!.endsWith('/' + t) || i.src!.split('/').pop() === t)?.src
+      if (!rel) try { rel = findDesign(rt, t) } catch (e) { throw new HttpError(404, `nothing on the board matches "${target}": give a design name or a picture/video file path`) }
+    }
+    if (!rel) throw new HttpError(400, 'notes go on a design or a picture, video or file')
+    if (!post) { const f = notesFile(rt, rel); return json(res, { file: f, text: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '' }), true }
+    const f = notesFile(rt, rel)
+    if (!path.resolve(f).startsWith(path.resolve(rt.root) + path.sep)) throw new HttpError(403, 'outside the board')
+    const t = String(b.text ?? '')
+    if (t.trim()) fs.writeFileSync(f, t.endsWith('\n') ? t : t + '\n'); else fs.rmSync(f, { force: true })
+    readNotes(rt); writePlan(rt)
+    broadcast(rt, { type: 'notes', notes: rt.notes, origin: b.from })
+    return json(res, { ok: true, file: f }), true
+  }
+  if (p === '/api/thumb') {
+    // a still of a design, for when it is too small on screen (or too far away) to run live. Cached by its rev.
+    const d = needId(), src = rt.src.get(d)!, lay = rt.state.designs[d]
+    const f = path.join(ROOT, 'thumbs', `${hash(rt.name + '|' + d)}-${src.rev}.jpg`)
+    if (!fs.existsSync(f)) {
+      const r = await thumbQueue(() => render(rt, d, { format: 'jpg', quality: 72, scale: Math.min(1, 600 / Math.max(1, lay?.w || 1080)) }))
+      fs.mkdirSync(path.dirname(f), { recursive: true })
+      fs.writeFileSync(f, r.buf)
+    }
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=31536000, immutable' })
+    fs.createReadStream(f).pipe(res)
+    return true
+  }
+  if (p === '/api/small') {
+    // a picture on the board, made small for when it is small on screen (originals run to 10 MB)
+    const rel = String(q.get('src') || ''), abs = path.resolve(rt.root, rel), w = Math.min(2000, Math.max(100, Number(q.get('w')) || 800))
+    if (!abs.startsWith(path.resolve(rt.root) + path.sep) || !fs.existsSync(abs)) throw new HttpError(404, 'not found')
+    const st = fs.statSync(abs)
+    const f = path.join(ROOT, 'thumbs', `${hash(abs + '|' + st.mtimeMs + '|' + st.size)}-${w}.jpg`)
+    if (!fs.existsSync(f)) {
+      fs.mkdirSync(path.dirname(f), { recursive: true })
+      await thumbQueue(() => new Promise<void>((ok, bad) => execFile('sips', ['-Z', String(w), '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', abs, '--out', f], (e) => (e ? bad(e) : ok()))))
+    }
+    res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=31536000, immutable' })
+    fs.createReadStream(f).pipe(res)
+    return true
+  }
   if (p === '/api/items' && !post) return json(res, { items: rt.state.items || [] }), true
   if (p === '/api/items' && post) {
     // { put: Item[] (added or changed), remove: id[] }. One call is one undo step.
@@ -1076,10 +1262,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (p === '/api/export-slices' && post) return json(res, await exportSlices(rt, needId(), b)), true
   if (p === '/api/reveal' && post) {
-    // show an export folder in Finder (only ever one under the exports folder)
+    // show an export in Finder: a folder opens, a file opens its folder with the file selected (only under the exports folder)
     const target = path.resolve(String(b.path || ''))
-    if (!target.startsWith(path.resolve(EXPORTS) + path.sep) || !fs.existsSync(target)) throw new HttpError(400, 'not an export folder')
-    execFile('/usr/bin/open', [target])
+    if (!target.startsWith(path.resolve(EXPORTS) + path.sep)) throw new HttpError(400, 'not an export')
+    if (!fs.existsSync(target)) throw new HttpError(404, `Can't find ${path.basename(target)} any more`)
+    execFile('/usr/bin/open', fs.statSync(target).isDirectory() ? [target] : ['-R', target])
     return json(res, { ok: true }), true
   }
   if (p === '/api/export-all' && post) {
@@ -1337,6 +1524,23 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`State          ${ROOT}`)
   serveReview()
 })
+
+
+// look for a newer Studio on GitHub now and then (the live service only; never in tests or a sandbox)
+const update = updater(APP_DIR)
+
+// iCloud keeps moving files it thinks are unused off this Mac, and a page that needs one waits for the download.
+// Every 5 minutes, in a separate process (a slow download never holds up a page): read Studio's own code so it
+// counts as used, and bring back anything already moved (the repo's git data too). Needs icloud-ok (README).
+function keepLocal() {
+  const git = path.resolve(APP_DIR, '../../.git')
+  const sh = `find src shared server bin index.html package.json vite.config.ts tsconfig.json -type f -print0 2>/dev/null | xargs -0 -P 8 -n 20 cat >/dev/null 2>&1; ` +
+    (fs.existsSync(git) ? `find "${git}" -type f -flags -dataless -print0 2>/dev/null | xargs -0 -P 8 -n 20 cat >/dev/null 2>&1` : 'true')
+  const c = execFile('/bin/sh', ['-c', sh], { cwd: APP_DIR, timeout: 4 * 60_000, killSignal: 'SIGKILL' }, () => {})
+  c.unref()
+}
+if (PORT === 4517 && process.platform === 'darwin') { setTimeout(keepLocal, 5_000); setInterval(keepLocal, 5 * 60_000).unref() }
+if (PORT === 4517 && !process.env.STUDIO_NO_UPDATE) { setTimeout(() => update.check(), 20_000); setInterval(() => update.check(), 30 * 60_000) }
 
 const shutdown = async () => {
   for (const rt of boards.values()) flush(rt)

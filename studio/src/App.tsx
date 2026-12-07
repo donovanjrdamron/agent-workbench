@@ -9,6 +9,7 @@ import { AiDialog } from './panels/AiDialog'
 import { GradePanel } from './panels/GradePanel'
 import { ContextMenu } from './canvas/ContextMenu'
 import { AgentPanel } from './panels/Agent'
+import { ArchiveDrawer, NotesDrawer, UpdateBanner, WhatsNewModal } from './panels/Drawers'
 import { get, set, useStore } from './store'
 import { REVIEW } from './mode'
 import { ReviewApp } from './review/Review'
@@ -22,6 +23,7 @@ function Desk() {
   const boards = useStore((s) => s.boards)
   const connected = useStore((s) => s.connected)
   const toastMsg = useStore((s) => s.toast)
+  const toastAction = useStore((s) => s.toastAction)
   const asking = useStore((s) => s.ask)
   const [fitted, setFitted] = useState('')
   const [ready, setReady] = useState(false)
@@ -71,7 +73,7 @@ function Desk() {
       if (sec) zoomToBox(sec); else fitAll()
     })
   }, [board, count, fitted])
-  // Once real sizes are known, untangle frames that ended up on top of each other. Never ones the user arranged himself:
+  // Once real sizes are known, untangle frames that ended up on top of each other. Never ones he arranged himself:
   // a board is only tidied as a whole while every frame still sits where the server first put it; after that, only
   // a design that has just arrived on top of another one is moved (below the rest).
   useEffect(() => {
@@ -97,11 +99,15 @@ function Desk() {
         {board ? <Canvas /> : <div className="loading">{ready && !boards.length ? 'No boards yet. Click + (top left) and point it at a folder of HTML designs.' : ready && boards.every((b) => b.closed) ? 'Every board is closed. Reopen one under Closed boards (top left).' : 'Loading…'}</div>}
         <Toolbar />
         {board && <AgentPanel />}
+        {board && <NotesDrawer />}
+        {board && <ArchiveDrawer />}
+        {board && <WhatsNewModal />}
+        <UpdateBanner />
         <AiDialog />
         <GradePanel />
         <ContextMenu />
         {board && !connected && <div className="offline">Studio is not answering. Nothing you change is saved until it is back.</div>}
-        {toastMsg && <div className="toast">{toastMsg}</div>}
+        {toastMsg && <div className="toast">{toastMsg}{toastAction && <button className="toast-btn" onClick={() => { toastAction.run(); set({ toast: null, toastAction: null }) }}>{toastAction.label}</button>}</div>}
         {asking && (
           <div className="modal-back" onPointerDown={(e) => { if (e.target === e.currentTarget) asking.resolve(false) }}>
             <div className="modal" role="dialog" aria-modal="true">

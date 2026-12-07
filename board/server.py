@@ -95,7 +95,7 @@ def project_folders(brand):
     except Exception: saved = {}
     home = os.path.expanduser("~"); docs = os.path.join(home, "Documents")
     cands = list(saved.values())
-    for base in (docs, home):
+    for base in (os.path.join(home, "Developer"), docs, home):
         try: cands += [os.path.join(base, f) for f in sorted(os.listdir(base)) if not f.startswith(".") and re.search(r"agents?$", f, re.I) and os.path.isdir(os.path.join(base, f))]
         except OSError: pass
     cands.append(home)
@@ -139,7 +139,7 @@ def card_info(cid):
 
 # ---------- linked Claude sessions ----------
 SESS_DIR = os.path.join(WAIT_DIR, ".sessions")
-ORCA = os.environ.get("ORCA") or shutil.which("orca") or "/usr/local/bin/orca"
+ORCA = "/usr/local/bin/orca"
 
 def session_rec(pid):
     try: return json.load(open(os.path.join(SESS_DIR, f"{pid}.json")))
@@ -354,6 +354,8 @@ def session_state(a):
     if not rec or not alive(pid) or not _is_claude(pid):
         again = live_by_sid(sid)
         if again: rec = again
+        elif chat_cached(sid):   # an open Orca chat. Orca stops its Claude process while idle and starts it on the next message
+            return {"state": "waiting", "rec": {}, "agent": a, "sid": sid, "chat": True, "transcript": a.get("transcript") or rec.get("transcript") or ""}
         else:
             return {"state": "ended", "rec": rec, "agent": a, "sid": sid, "transcript": rec.get("transcript") or a.get("transcript") or ""}
     return {"state": rec.get("state", "working"), "rec": rec, "agent": a, "sid": sid, "transcript": rec.get("transcript") or a.get("transcript") or ""}
@@ -511,6 +513,7 @@ def bg_details(path, limit=6000):
     return sorted(out, key=lambda x: x.get("since") or "")
 
 def live_pid(st):
+    if st.get("chat"): return ""   # an idle Orca chat has no process; its old pid may belong to something else now
     return str((st.get("rec") or {}).get("pid") or (st.get("agent") or {}).get("pid") or "")
 
 def card_state(c):
@@ -536,6 +539,81 @@ def orca(*args):
                        env={"HOME": os.path.expanduser("~"), "PATH": "/usr/local/bin:/usr/bin:/bin"})
     try: return json.loads(r.stdout)
     except Exception: return {"ok": False, "error": (r.stderr or r.stdout)[:300]}
+
+# ---------- Orca's chat view (instead of the terminal) ----------
+ORCA_DB = os.path.expanduser("~/Library/Application Support/orca/agent-session-domain.db")
+def chat_call(*args):
+    """orca_chat.js: opens, focuses, types into and stops Orca chats through Orca's own runtime client."""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/local/bin/node", os.path.join(HERE, "orca_chat.js"), *args], capture_output=True, text=True, timeout=45,
+                           env={"HOME": os.path.expanduser("~"), "PATH": "/usr/local/bin:/usr/bin:/bin"})
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception as e: return {"error": f"Orca didn't answer ({e})"[:300]}
+
+def orca_chat_for(sid):
+    """The open Orca chat running this Claude session, as (chat id, workspace id), or None."""
+    if not sid or not os.path.exists(ORCA_DB): return None
+    try:
+        import sqlite3
+        db = sqlite3.connect(f"file:{ORCA_DB}?mode=ro", uri=True, timeout=2)
+        rows = db.execute("select session_id, json_extract(record_json,'$.location.workspaceId') from agent_session_records where adopted_native_id=? "
+                          "order by json_extract(record_json,'$.updatedAt') desc", (sid,)).fetchall()
+        db.close()
+    except Exception: return None
+    if not rows: return None
+    r = orca("agent", "list")
+    open_chats = {a.get("orcaSessionId") for a in ((r.get("result") or {}).get("agents") or []) if a.get("kind") == "chat"}
+    return next(((c, w) for c, w in rows if c in open_chats), None)
+
+_CHATS = [0, {}]
+def chat_cached(sid):
+    """The open Orca chat for this Claude session, from one listing of every open chat refreshed at most every 10 s
+    (the board asks for every card's sessions on each poll, and each listing runs the orca CLI)."""
+    if not sid: return None
+    if time.time() - _CHATS[0] > 10:
+        m = {}
+        try:
+            import sqlite3
+            r = orca("agent", "list")
+            open_chats = {a.get("orcaSessionId") for a in ((r.get("result") or {}).get("agents") or []) if a.get("kind") == "chat"}
+            if open_chats and os.path.exists(ORCA_DB):
+                db = sqlite3.connect(f"file:{ORCA_DB}?mode=ro", uri=True, timeout=2)
+                for c, w, nid in db.execute("select session_id, json_extract(record_json,'$.location.workspaceId'), adopted_native_id from agent_session_records "
+                                            "where adopted_native_id is not null order by json_extract(record_json,'$.updatedAt')"):
+                    if c in open_chats: m[nid] = (c, w)
+                db.close()
+        except Exception: m = _CHATS[1]
+        _CHATS[0], _CHATS[1] = time.time(), m
+    return _CHATS[1].get(sid)
+
+def open_as_chat(st):
+    """Show the session in Orca's chat view. An idle terminal running it is closed first (Orca won't open a conversation
+    another terminal holds); one that is mid-task stays a terminal and is just brought to the front."""
+    ch = orca_chat_for(st["sid"])
+    if not ch:
+        if not (st["sid"] and st["transcript"]): return {"error": "This session can't be opened (its conversation file is gone)."}
+        term = live_term(st) if st["state"] != "ended" else None
+        if term and st["state"] == "working":
+            r = orca("terminal", "switch", "--terminal", term)
+            return {"ok": bool(r.get("ok")), "terminal": True, "error": None if r.get("ok") else orca_err(r)}
+        if st["state"] != "ended":
+            pid = (st["rec"] or {}).get("pid")
+            if not term: return {"error": "This session is running outside Orca, so Orca can't show it."}
+            r = orca("terminal", "close", "--terminal", term)
+            if not r.get("ok"): return {"error": orca_err(r)}
+            for _ in range(40):
+                if not pid or not alive(pid): break
+                time.sleep(0.25)
+        cwd = st["agent"].get("cwd") or st["rec"].get("cwd") or transcript_cwd(st["transcript"]) or os.path.expanduser("~")
+        r = chat_call("open", f"path:{cwd}", st["sid"])
+        if r.get("error"): return {"error": f"Orca couldn't open it as a chat: {r['error']}"}
+        ch = (r["sessionId"], None)
+        wid = f"path:{cwd}"
+    else:
+        wid = f"id:{ch[1]}" if ch[1] else None
+    if wid: chat_call("activate", wid, f"agent-session:{ch[0]}")
+    return {"ok": True}
 
 import threading, sys
 sys.path.insert(0, HERE)
@@ -839,7 +917,7 @@ class H(BaseHTTPRequestHandler):
             bg = bg_tasks(live_pid(st)) if st["state"] != "ended" else 0
             ask = pending_ask(st["transcript"]) if st["transcript"] and st["state"] != "ended" else None
             return self.send(200, json.dumps({"linked": True, "pid": row["pid"], "state": st["state"], "title": title, "messages": msgs, "activity": act, "bg": bg, "ask": ask,
-                                              "canSend": st["state"] != "ended" and bool(st["rec"].get("terminal") or st["agent"].get("terminal")),
+                                              "canSend": st["state"] != "ended" and bool(st["rec"].get("terminal") or st["agent"].get("terminal") or chat_cached(st["sid"])),
                                               "resumable": row["resumable"],
                                               "sessions": [{k: r[k] for k in ("pid", "state", "title", "linked", "resumable")} for r in rows]}))
         m = re.match(r"^/api/agent/([^/]+)/bg$", p)
@@ -1071,6 +1149,8 @@ class H(BaseHTTPRequestHandler):
             row = next((r for r in rows if r["pid"] == self.query("pid")), None)
             st = row["st"] if row else None
             if not st or st["state"] == "ended": return self.send(409, json.dumps({"error": "That Claude session isn't running anymore."}))
+            if not (st["rec"] or {}).get("terminal") and orca_chat_for(st["sid"]):   # an Orca chat has its own mode picker
+                return self.send(200 if self.query("peek") else 409, json.dumps({"mode": "", "error": None if self.query("peek") else "This session is in Orca's chat view: change its mode there."}))
             k = row["pid"]; hit = TERM_CACHE.get(k)
             term = hit[0] if hit and time.time() - hit[1] < 60 else live_term(st)   # pressing fast: skip looking the terminal up each time
             if not term: return self.send(409, json.dumps({"error": "This session wasn't started inside Orca."}))
@@ -1090,6 +1170,8 @@ class H(BaseHTTPRequestHandler):
             row = next((r for r in rows if r["pid"] == self.query("pid")), None)
             st = row["st"] if row else None
             if not st or st["state"] == "ended": return self.send(409, json.dumps({"error": "That Claude session isn't running anymore."}))
+            if not (st["rec"] or {}).get("terminal") and orca_chat_for(st["sid"]):
+                return self.send(409, json.dumps({"error": "This session is in Orca's chat view: answer Claude's question there."}))
             term = live_term(st)
             if not term: return self.send(409, json.dumps({"error": "This session wasn't started inside Orca."}))
             ask = pending_ask(st["transcript"]) if st["transcript"] else None
@@ -1105,14 +1187,22 @@ class H(BaseHTTPRequestHandler):
             want = self.query("pid")
             row = next((r for r in rows if r["pid"] == want), None) if want else (rows[0] if rows else None)
             st = row["st"] if row else None
+            if action == "open" and st:   # in Orca's chat view, not the terminal
+                r = open_as_chat(st)
+                import subprocess; subprocess.run(["/usr/bin/open", "-a", "Orca"])
+                return self.send(200 if r.get("ok") else 502, json.dumps(r))
             if not st or st["state"] == "ended":
                 return self.send(409, json.dumps({"error": "That Claude session isn't running anymore."}))
+            if not (st["rec"] or {}).get("terminal"):   # running in an Orca chat: type into the chat
+                ch = orca_chat_for(st["sid"])
+                if ch:
+                    try: text = str(json.loads(self.body()).get("text", ""))[:8000].strip()
+                    except Exception: text = ""
+                    if not text: return self.send(400, json.dumps({"error": "empty"}))
+                    r = chat_call("stop", ch[0]) if text == "\u001b" else chat_call("send", ch[0], text)
+                    return self.send(502 if r.get("error") else 200, json.dumps({"ok": not r.get("error"), "error": r.get("error")}))
             term = live_term(st)
             if not term: return self.send(409, json.dumps({"error": "This session wasn't started inside Orca."}))
-            if action == "open":
-                r = orca("terminal", "switch", "--terminal", term)
-                import subprocess; subprocess.run(["/usr/bin/open", "-a", "Orca"])
-                return self.send(200 if r.get("ok") else 502, json.dumps({"ok": bool(r.get("ok")), "error": None if r.get("ok") else orca_err(r)}))
             try: text = json.loads(self.body()).get("text", "")
             except Exception: text = ""
             text = " ".join(str(text).split())[:4000]       # one line: a newline would send early
@@ -1308,7 +1398,7 @@ def studio_up():
         if studio("GET", "/api/health")[0] == 200: return
     except Exception: pass
     # the Studio CLI starts the server when it isn't running
-    subprocess.run([STUDIO_CLI, "boards"], capture_output=True, timeout=60, env={**os.environ, "PATH": os.environ.get("PATH", "") + ":/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"})
+    subprocess.run([STUDIO_CLI, "boards"], capture_output=True, timeout=60, env={**os.environ, "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"})
 
 PERMANENTS = os.path.join(HERE, "permanents.json")   # {brand: {ads|email|web: board}}: one board per brand and kind of design work
 KINDS = [("email", r"\b(e-?mails?|klaviyo|newsletters?|flows?)\b"),
@@ -1467,7 +1557,7 @@ def board_empty(name, root):
 _previews = {}
 def board_preview(name):
     """A board's first few designs and its planning objects, read from Studio's saved state only (no folder scan:
-    board folders sit in a cloud-synced folder, where touching every file is slow). Kept until the state file changes."""
+    board folders sit on Dropbox, where touching every file is slow). Kept until the state file changes."""
     sp = os.path.join(STUDIO_DATA, "boards", name, "state.json")
     try: key = os.stat(sp).st_mtime_ns
     except OSError: key = 0

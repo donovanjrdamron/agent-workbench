@@ -4,3 +4,4 @@
  */
 export const REVIEW = typeof location !== 'undefined' &&
   (!['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) || new URLSearchParams(location.search).has('review'))
+

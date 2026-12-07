@@ -253,7 +253,7 @@ export function AgentPanel({ sheet, onClose }: { sheet?: boolean; onClose?: () =
     } catch { if (q) { setSent((l) => l.filter((x) => x !== q)); setText((v) => v || t) } } finally { setBusy(false) }
   }
   // your open comments (and your replies) since the last time they went to the agent: one click sends them all
-  const lastYou = (c: (typeof comments)[number]) => Math.max(c.author === 'user' ? c.ts : 0, ...c.replies.filter((r) => r.by !== 'agent').map((r) => r.ts))
+  const lastYou = (c: (typeof comments)[number]) => Math.max(c.author === 'user' ? c.ts : 0, c.ask?.choice ? c.ask.at || 0 : 0, ...c.replies.filter((r) => r.by !== 'agent').map((r) => r.ts))
   const fresh = comments.filter((c) => !c.resolved && c.text.trim() && lastYou(c) > sentAt)
   const sendComments = async (to: { cid: string; pid: string }) => {
     setCmMenu(false)
@@ -261,11 +261,14 @@ export function AgentPanel({ sheet, onClose }: { sheet?: boolean; onClose?: () =
     const where = (c: (typeof fresh)[number]) => (c.design ? `${c.design}${c.target ? ` (${one(c.target).slice(0, 80)})` : ''}` : `the board${c.target ? ` (${one(c.target).slice(0, 80)})` : ''}`)
     const body = fresh.map((c, i) => {
       const yours = c.replies.filter((r) => r.by !== 'agent' && r.ts > sentAt)
+      if (c.ask) return `(${i + 1}) [${c.id}] on ${where(c)}: you asked "${one(c.text).slice(0, 160)}" and I ${c.ask.choice === 'approve' ? 'APPROVED' : c.ask.choice === 'deny' ? 'DENIED' : 'have not decided yet'} it${yours.length ? `, with the note ${yours.map((r) => `"${one(r.text)}"`).join(' ')}` : ''}.`
       const said = c.author === 'user' && c.ts > sentAt ? `"${one(c.text)}"` : `on your note "${one(c.text).slice(0, 120)}", I replied: ${yours.map((r) => `"${one(r.text)}"`).join(' ')}`
       return `(${i + 1}) [${c.id}] on ${where(c)}: ${said}`
     }).join(' ')
     const n = fresh.length
-    const t = `I left ${n} new comment${n > 1 ? 's' : ''} on the Studio board "${board}". Work through ${n > 1 ? 'each one' : 'it'}, then answer each with: studio reply "${board}" <id> "what you changed" --resolve (run studio comments "${board}" for the full detail). ${body}`
+    const asks = fresh.filter((c) => c.ask).length
+    const what = asks === n ? `answered ${n} of your approve/deny question${n > 1 ? 's' : ''}` : `left ${n - asks} new comment${n - asks > 1 ? 's' : ''}${asks ? ` and answered ${asks} of your approve/deny question${asks > 1 ? 's' : ''}` : ''}`
+    const t = `I ${what} on the Studio board "${board}". Work through ${n > 1 ? 'each one' : 'it'}${asks ? ' (go ahead with what I approved, drop or rethink what I denied)' : ''}, then answer each with: studio reply "${board}" <id> "what you did" --resolve (run studio comments "${board}" for the full detail). ${body}`
     setBusy(true)
     try {
       const r = await fetch(`${WB}/api/agent/${encodeURIComponent(to.cid)}/send?pid=${encodeURIComponent(to.pid)}`, { method: 'POST', body: JSON.stringify({ text: t }) })
@@ -447,13 +450,13 @@ export function AgentPanel({ sheet, onClose }: { sheet?: boolean; onClose?: () =
             {fresh.length > 0 && (
               <div className="ag-cmw" ref={cmRef}>
                 <button type="button" className={`ag-cm${cmMenu ? ' on' : ''}`} onClick={() => (live.length > 1 ? setCmMenu((m) => !m) : sendComments(cur))} disabled={busy}
-                  title={`${fresh.length} new comment${fresh.length > 1 ? 's' : ''}:\n${fresh.map((c) => `• ${one(c.text).slice(0, 80)}`).join('\n')}`}>
+                  title={`${fresh.length} to send:\n${fresh.map((c) => `• ${c.ask ? `${c.ask.choice === 'approve' ? 'Approved' : 'Denied'}: ` : ''}${one(c.text).slice(0, 80)}`).join('\n')}`}>
                   <svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
-                  Send comments to agent<b>{fresh.length}</b>
+                  {fresh.some((c) => c.ask) ? 'Send to agent' : 'Send comments to agent'}<b>{fresh.length}</b>
                 </button>
                 {cmMenu && (
                   <div className="ag-menu ag-cmenu">
-                    <div className="ag-mh">Send {fresh.length} comment{fresh.length > 1 ? 's' : ''} to…</div>
+                    <div className="ag-mh">Send {fresh.length} {fresh.every((c) => c.ask) ? `answer${fresh.length > 1 ? 's' : ''}` : `comment${fresh.length > 1 ? 's' : ''}`} to…</div>
                     {live.map((s) => (
                       <button key={`${s.cid}:${s.pid}`} type="button" className={`ag-mi${s.state === 'ended' || s.state === 'starting' ? ' off' : ''}`} disabled={s.state === 'ended' || s.state === 'starting'} onClick={() => sendComments(s)}>
                         <Status s={s.state} />

@@ -2,10 +2,11 @@
 
 A Figma-style canvas over the agent's own HTML files. **The HTML file is the design.** Nothing is converted.
 
-- **Editor:** http://127.0.0.1:4517 (`npm run dev` here, or `bin/studio open` starts it in the background)
+- **Editor:** http://127.0.0.1:4517. Runs always as launchd `com.local.studio` (`~/Library/LaunchAgents/com.local.studio.plist`): starts at login, restarts itself if it stops. After a server change: `launchctl kickstart -k gui/$(id -u)/com.local.studio`. Never start a second copy by hand. Log: `~/Library/Application Support/Studio/server.log`.
+- **iCloud:** this repo sits in iCloud Documents, and macOS moves files it hasn't used lately to the cloud. A launchd job can't download them (error -11, EDEADLK), so the plist starts Studio through `~/Library/Application Support/Studio/icloud-ok`, which allows it and then runs tsx. Its source is `bin/icloud-ok.c`; build it with `clang -O2 -o ~/Library/Application\ Support/Studio/icloud-ok bin/icloud-ok.c`. The plist's ProgramArguments are `[icloud-ok, node_modules/.bin/tsx, server/index.ts]`.
 - **A board** is any folder of HTML designs (a static ad batch, an email set, a carousel). Each HTML file is one frame on the canvas.
 - **Editor state** (board list, layouts, baselines, version history): `~/Library/Application Support/Studio/`. Local disk on purpose, never a cloud-synced folder.
-- **Exports:** `~/Library/Application Support/Studio/exports/<board>/` unless `--out` says otherwise.
+- **Exports:** `~/Downloads/` (slices in a `<design>-slices` folder there) unless `--out` says otherwise.
 - **How to build designs that stay editable:** [`AUTHORING.md`](AUTHORING.md). Run `studio check <board> <design>` before handing a design over.
 
 ## Why it works this way
@@ -31,7 +32,7 @@ $S board open "Batch 02"                    # bring it back
 # before editing a design the user has touched
 $S changes "Batch 06"                       # what the user changed since your last write, element by element
 $S diff "Batch 06" E-us-vs-them             # the same as a diff of your file
-$S comments "Batch 06"                      # notes they pinned on the canvas, with the element under each
+$S comments "Batch 06"                      # notes the user pinned on the canvas, with the element under each
 $S selection                                # the element the user has selected right now, with file and line
 
 # work: just edit the HTML files. These help.
@@ -51,7 +52,7 @@ Rules for agents:
 
 - **Build to `AUTHORING.md`.** One real element per piece, directly in `.ad`, placed with `left`/`top`. `studio check` must come back clean.
 - **Read before you write.** Run `studio changes` and `studio comments` first. The user's tweaks and notes are the brief.
-- **Keep their tweaks.** They are inline styles on the element (`style="translate:0px 71px;font-size:64px"`). When you rewrite a file, carry them over or fold them into your CSS. Do not regenerate the file from scratch and drop them.
+- **Keep the user's tweaks.** They are inline styles on the element (`style="translate:0px 71px;font-size:64px"`). When you rewrite a file, carry them over or fold them into your CSS. Do not regenerate the file from scratch and drop them.
 - `translate` on an element means the user dragged it. Fold it into `left`/`top` if you like.
 - Reply to each comment you act on and resolve it.
 - Look at your work with `studio shot` before saying it is ready.
@@ -63,9 +64,25 @@ Studio only spends effort on boards in use. The server scans the folder of every
 
 - **Close a board** when it is done: the × beside the board switcher, or `studio board close <name>`. It leaves the switcher and is no longer loaded or scanned. Nothing is deleted: the folder, the designs, the board's state and its version history stay exactly as they are (it is one `closed` flag in `boards.json`).
 - **Reopen it** with one click under **Closed boards** in the left panel (collapsed, names only), with `studio board open <name>`, or by opening its `?board=` link.
-- **Every command still works on a closed board by name** (`studio plan`, `designs`, `export`…). It is loaded for that call and dropped again afterwards. The first load of an old board whose folder a cloud drive keeps online-only can take minutes, because the drive downloads the files.
+- **Every command still works on a closed board by name** (`studio plan`, `designs`, `export`…). It is loaded for that call and dropped again afterwards. The first load of an old board whose folder Dropbox keeps online-only can take minutes, because Dropbox downloads the files.
 - **Idle boards unload by themselves.** A board with no editor tab on it and no call for 3 minutes (`STUDIO_IDLE_MS`) is dropped from memory after its pending state save is written. The next use loads it again. Hand edits are already in the HTML files, so nothing is lost; only that board's undo history goes. A board showing in an editor tab is never unloaded.
 - `studio boards` marks each board `(closed)` and `(in memory)`, with the number of editor tabs showing it.
+
+## What's new pop-up
+
+The first time someone opens Studio after pulling a change, a **What's new** pop-up lists what changed (once per browser). It reads `src/whatsnew.ts`. **When you ship a change people would notice, add an entry at the top of that file** with a new id, in plain words: what they can now do and where to find it.
+
+## Updates from GitHub
+
+The live Studio (port 4517) runs `git fetch` 20 seconds after it starts and every 30 minutes after that (`server/update.ts`). When commits touching `apps/studio` are waiting, the editor shows **A new version of Studio is ready · Update**. Update fast-forwards the clone, runs `npm install` if `package.json` or the lock file changed, and restarts Studio (launchd brings it back; a hand-started server starts its own successor). The page then reloads and What's new shows. It never merges, rebases or stashes: unpushed local commits, or local edits to a file the update changes, and it stops and says so. Tests and sandboxes (any other port, or `STUDIO_NO_UPDATE=1`) never check.
+
+## Big boards: stills, archive, notes, pages you can use
+
+- **Stills.** A frame runs live only when it is big enough on screen to work on (about 150px wide) and near the view, 20 at most. Every other frame shows a still the server renders once per version (`/api/thumb`, cached in `<state>/thumbs/`). Big pictures on the board load as small copies until you zoom in (`/api/small`, made with `sips`), and media far off screen does not load at all.
+- **Archive a section.** Select a section, then **Archive section** (or `studio archive <board> <section>`). Everything whose own section it is leaves the canvas and stops loading. A section named after a task folder takes that whole folder, also files added to it later. Nothing moves on disk. **Archived (N)** (top left) or `studio unarchive <board> <section>` puts it back exactly. Kept in the board's `state.json` under `archived`.
+- **Notes: how to use a design or a clip.** Each design and each picture/video/file on the board can have notes in `<file>.md` beside it (`ads/x/index.html.md`, `library/orbit.mp4.md`). On the canvas they sit behind a small **i** (on a frame's label; on a clip's corner, or **How to use** under a selected clip), so the board stays clean. Agents write them with `studio notes <board> <design|file> --set "..."` or by editing the file. They are part of `studio plan` and `INDEX.md`.
+- **`INDEX.md`.** Studio writes the board in plain language (the `studio plan` text) to `INDEX.md` in the board folder, and on a permanent board to each task folder too, whenever the board changes. An agent that lands in a board folder reads it first. Never edit it by hand.
+- **Use a page.** A page-type frame (no `.ad`: an email, a library page, an old artifact) shows **Use** on its label. While in use, clicks, scrolling and typing go into the page like a normal web page; **Done**, Esc or a click outside goes back to editing. Nothing is saved to the file while you use it.
 
 ## Planning on the board
 

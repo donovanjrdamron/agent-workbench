@@ -111,7 +111,7 @@ export function applyEdits(source: string, edits: Edit[]): Applied {
   const ordered = [...edits].sort((a, b) => (a.kind === 'remove' && b.kind === 'remove' ? b.sid - a.sid : 0))
   for (const e of ordered) {
     const els = indexHtml(source)
-    const id = e.kind === 'insert' ? e.parent : e.sid
+    const id = e.kind === 'insert' ? e.parent : e.kind === 'wrap' ? e.sids[0] : e.sid
     const el = els[id]
     if (!el) throw new Error(`element ${id} not found (the file changed)`)
     const who = describe(el)
@@ -148,6 +148,24 @@ export function applyEdits(source: string, edits: Edit[]): Applied {
       structural = true
       newSid = indexHtml(source).find((x) => x.start === el.end)?.sid ?? null
       notes.push(`${who}  duplicated`)
+    } else if (e.kind === 'wrap') {
+      const parts = e.sids.map((sid) => els[sid])
+      if (parts.some((p) => !p)) throw new Error('element not found (the file changed)')
+      parts.sort((a, b) => a.start - b.start)
+      for (let i = 1; i < parts.length; i++) if (parts[i].start < parts[i - 1].end) throw new Error('cannot group an element with one inside it')
+      const last = parts[parts.length - 1]
+      const inner = parts.map((p) => source.slice(p.start, p.end)).join('')
+      let out = source, at = last.start
+      for (const p of [...parts].reverse()) { out = out.slice(0, p.start) + out.slice(p.end); if (p !== last) at -= p.end - p.start }
+      source = out.slice(0, at) + e.open + inner + '</div>' + out.slice(at)
+      structural = true
+      newSid = indexHtml(source).find((x) => x.start === at)?.sid ?? null
+      notes.push(`grouped ${parts.map(describe).join(', ')}`)
+    } else if (e.kind === 'unwrap') {
+      if (!el.endTag) throw new Error(`${who} has nothing inside to ungroup`)
+      source = source.slice(0, el.start) + source.slice(el.startTag.end, el.endTag.start) + source.slice(el.end)
+      structural = true
+      notes.push(`${who}  ungrouped`)
     } else if (e.kind === 'insert') {
       const at = el.endTag ? el.endTag.start : el.end
       source = source.slice(0, at) + e.html + source.slice(at)
@@ -214,7 +232,7 @@ export function lint(source: string): { level: 'fix' | 'note'; msg: string }[] {
   const bgUrl = [...bgRules, ...bgInline]
   if (bgUrl.length) out.push({ level: 'fix', msg: `${bgUrl.length} picture${bgUrl.length > 1 ? 's' : ''} set as a CSS background: use an <img> so it can be grabbed, resized and replaced. (A full-bleed backdrop on .ad itself is fine.)` })
   const important = ((css + inline).match(/!important/gi) || []).length
-  if (important && art) out.push({ level: 'fix', msg: `${important} use${important > 1 ? 's' : ''} of !important: their edits are inline styles and lose to !important.` })
+  if (important && art) out.push({ level: 'fix', msg: `${important} use${important > 1 ? 's' : ''} of !important: the user's edits are inline styles and lose to !important.` })
   if (/pointer-events\s*:\s*none/i.test(css + inline)) out.push({ level: 'fix', msg: 'pointer-events:none found: those elements cannot be clicked on the board.' })
   if (art) {
     const kids = els.filter((e) => e.parent === art.sid && !['style', 'script', 'link'].includes(e.tag))

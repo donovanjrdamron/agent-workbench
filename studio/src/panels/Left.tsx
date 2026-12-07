@@ -51,13 +51,19 @@ function Row({ design, el, depth }: { design: string; el: HTMLElement; depth: nu
           const fin = get().editing ? finishEditing() : null
           const s = get().sel
           const add = e.shiftKey || e.metaKey
+          // ⇧: every layer from the last one picked to this one, as in Figma (⌘ adds or takes out just this one)
+          const last = s.design === design && s.sids.length ? elOf(design, s.sids[s.sids.length - 1]) : null
+          if (e.shiftKey && !fin && last && last !== el && last.parentElement === el.parentElement && el.parentElement) {
+            const rows = layersOf(el.parentElement), a = rows.indexOf(last), b = rows.indexOf(el)
+            if (a >= 0 && b >= 0) { const span = rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(sidOf); select(design, [...s.sids.filter((x) => !span.includes(x)), ...span]); return }
+          }
           if (add && s.design === design && s.sids.includes(sidAfter(fin, design, sid))) select(design, s.sids.filter((x) => x !== sidAfter(fin, design, sid)))
           else selectFresh(fin, design, el, add && s.design === design ? s.sids : [])
         }}
         onMouseEnter={() => set({ hover: { design, sid } })}
         onMouseLeave={() => set({ hover: null })}
       >
-        <span className="layer-icon"><Icon name={ICON[el.tagName] || (textish && el.textContent?.trim() ? 'text' : 'rect')} size={13} /></span>
+        <span className="layer-icon"><Icon name={el.hasAttribute('data-group') ? 'group' : ICON[el.tagName] || (textish && el.textContent?.trim() ? 'text' : 'rect')} size={13} /></span>
         <span className="layer-name">{label(el)}</span>
         <span className={`layer-actions${hidden ? ' keep' : ''}`}>
           <button title="Show / hide" className={hidden ? 'on' : ''} onClick={(e) => { e.stopPropagation(); toggleHidden(design, el) }}><Icon name={hidden ? 'eyeOff' : 'eye'} size={13} /></button>

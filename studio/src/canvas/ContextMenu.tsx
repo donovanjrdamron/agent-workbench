@@ -6,9 +6,9 @@ import { runTool, useAi } from '../ai'
 import { addBoardComment, addComment, copy, copyFrames, createFrame, duplicateFrames, pasteFrames, removeDesigns, deleteSelection, duplicate, editSelected, fitAll, fitSelection, focusDesign, paste, removeDesign, revert, selectParent, style, tidy, toggleHidden, zOrder, zoomTo } from '../commands'
 import { designAt, elOf, isPage, isTextLeaf, pick, piecesOf, sidOf } from '../dom'
 import { addNote, addSection, addStep, addText, copyItems, duplicateItems, flipItems, openFile, pasteItems, removeItems, selectAllItems, selectItems, startEdit } from '../items'
-import { exportDesign, itemOp } from '../net'
+import { archiveFrames, exportDesign, itemOp } from '../net'
 import { copyRef, elementRef, frameRef, itemRef } from '../refs'
-import { get, select, set, toast } from '../store'
+import { ask, get, select, set, exported, toast } from '../store'
 import { startExpand } from './Expand'
 import { startCrop } from './Crop'
 import { startSlicing } from './Slices'
@@ -43,6 +43,17 @@ const aiEntries = (target: Parameters<typeof runTool>[1]): Entry[] => [
   { label: 'Upscale to 4K', run: () => runTool('upscale', target) },
 ]
 
+// put frames away (and the planning objects selected with them): off the canvas, files untouched
+const archive = async (ids: string[]) => {
+  const items = get().isel.filter((i) => get().items[i]?.kind !== 'section')
+  const what = ids.length === 1 ? 'this frame' : `these ${ids.length} frames`
+  if (!(await ask(`Archive ${what}?`, 'They leave the canvas and stop loading. Nothing is deleted: the files stay where they are, and Archived (top left) puts them back exactly where they were.', 'Archive', false))) return
+  const r = await archiveFrames(ids, items)
+  if (r.ok === false) return toast(r.error || 'Could not archive them')
+  set({ dsel: [], isel: [], sel: { design: null, sids: [] } })
+  toast(`Archived "${r.archived.name}". Archived (top left) puts it back.`)
+}
+
 function frameMenu(design: string, p: { x: number; y: number }): Entry[] {
   const d = get().designs[design]
   // a loose picture on the board: reveal the picture itself; any other frame: its HTML file
@@ -63,11 +74,12 @@ function frameMenu(design: string, p: { x: number; y: number }): Entry[] {
     'sep',
     { label: 'Rename', run: () => set({ renaming: design }) },
     { label: 'Zoom to frame', keys: '⇧2', run: () => focusDesign(design) },
-    { label: 'Export PNG (2x)', run: () => exportDesign(design, 2, 'png').then((r) => toast(r.ok === false ? r.error || 'Export failed' : `Exported${r.file ? ` to ${r.file}` : ''}`)) },
-    { label: 'Export JPG (2x)', run: () => exportDesign(design, 2, 'jpg').then((r) => toast(r.ok === false ? r.error || 'Export failed' : `Exported${r.file ? ` to ${r.file}` : ''}`)) },
+    { label: 'Export PNG (2x)', run: () => exportDesign(design, 2, 'png').then((r) => (r.ok === false || !r.path ? toast(r.error || 'Export failed') : exported(r.path))) },
+    { label: 'Export JPG (2x)', run: () => exportDesign(design, 2, 'jpg').then((r) => (r.ok === false || !r.path ? toast(r.error || 'Export failed') : exported(r.path))) },
     { label: 'Slice for export…', run: () => startSlicing(design) },
     'sep',
     ...(d?.dirty ? [{ label: 'Revert my edits', run: () => revert(design) } as Entry] : []),
+    { label: 'Archive frame', run: () => archive([design]) },
     { label: 'Delete design', keys: '⌫', danger: true, run: () => removeDesign(design) },
   ]
 }
@@ -79,8 +91,9 @@ function framesMenu(ids: string[]): Entry[] {
     { label: `Duplicate ${n} frames`, keys: '⌘D', run: () => duplicateFrames(ids) },
     { label: `Copy links for AI (${n})`, run: () => copyRef(ids.map(frameRef).join('\n')) },
     { label: 'Zoom to selection', keys: '⇧2', run: () => fitSelection() },
-    { label: `Export ${n} as PNG (2x)`, run: async () => { toast(`Exporting ${n} designs…`); let ok = 0; for (const id of ids) if ((await exportDesign(id, 2, 'png')).ok !== false) ok++; toast(`Exported ${ok} of ${n}.`) } },
+    { label: `Export ${n} as PNG (2x)`, run: async () => { toast(`Exporting ${n} designs…`); let ok = 0, last = ''; for (const id of ids) { const r = await exportDesign(id, 2, 'png'); if (r.ok !== false && r.path) { ok++; last = r.path } } if (last) exported(last, `Exported ${ok} of ${n}`); else toast('Export failed') } },
     'sep',
+    { label: `Archive ${n} frames`, run: () => archive(ids) },
     { label: `Delete ${n} designs`, keys: '⌫', danger: true, run: () => removeDesigns(ids) },
   ]
 }

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Canvas } from '../canvas/Canvas'
 import { AgentPanel } from '../panels/Agent'
-import { nameOf } from '../canvas/Overlay'
+import { Decide, nameOf } from '../canvas/Overlay'
 import { fitAll } from '../commands'
 import { designAt, isRoot, label, pick } from '../dom'
 import { REVIEW } from '../mode'
@@ -72,7 +72,7 @@ function goBack() {
   const b = back
   back = null
   const v = get().view
-  // only if the user has not moved the board himself since
+  // only if he has not moved the board himself since
   if (b && Math.abs(v.x - b.to.x) < 2 && Math.abs(v.y - b.to.y) < 2 && Math.abs(v.z - b.to.z) < 0.001) animateView(b.from, 220)
 }
 
@@ -338,6 +338,7 @@ function Thread() {
       <div className="rv-body">
         {c.target && <p className="rv-target">On {c.target}</p>}
         <p className={`rv-msg ${c.author}`}>{c.text || <i>(empty)</i>}</p>
+        {c.ask && <Decide c={c} />}
         {c.replies.map((r, i) => <p key={i} className={`rv-msg ${r.by}`}><b>{r.by === 'agent' ? 'Agent' : 'You'}</b> {r.text}</p>)}
       </div>
       <div className="rv-row">
@@ -406,6 +407,7 @@ export function ReviewApp() {
   const comments = useStore((s) => s.comments)
   const connected = useStore((s) => s.connected)
   const toastMsg = useStore((s) => s.toast)
+  const toastAction = useStore((s) => s.toastAction)
   const r = useReview()
   const [ready, setReady] = useState(false)
   const [fitted, setFitted] = useState('')
@@ -471,7 +473,7 @@ export function ReviewApp() {
           {r.sheet === 'list' && <List />}
           {r.sheet === 'boards' && <Boards />}
           {chat && <div className="rv-chat"><AgentPanel sheet onClose={() => setChat(false)} /></div>}
-          {toastMsg && <div className="rv-toast">{toastMsg}</div>}
+          {toastMsg && <div className="rv-toast">{toastMsg}{toastAction && <button className="toast-btn" onClick={() => { toastAction.run(); set({ toast: null, toastAction: null }) }}>{toastAction.label}</button>}</div>}
         </div>
       </main>
     </div>

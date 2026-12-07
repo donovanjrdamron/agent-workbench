@@ -80,6 +80,25 @@ describe('html source editing', () => {
   })
 })
 
+describe('group and ungroup', () => {
+  it('wraps siblings in file order where the last one was, and unwraps them back', () => {
+    const img = sidOf(SRC, (e) => e.tag === 'img'), col = sidOf(SRC, (e) => e.attrs.class?.value === 'col')
+    const g = applyEdits(SRC, [{ kind: 'wrap', sids: [col, img], open: '<div data-group="1" style="left:0px">' }])
+    expect(g.structural).toBe(true)
+    const els = indexHtml(g.source), grp = els.find((e) => e.sid === g.newSid)!
+    expect(grp.attrs['data-group']?.value).toBe('1')
+    expect(els.filter((e) => e.parent === grp.sid).map((e) => e.tag)).toEqual(['img', 'div'])
+    expect(g.source.indexOf('class="c h"')).toBeLessThan(g.source.indexOf('data-group')) // the headline stays in front of nothing it was behind
+    const u = applyEdits(g.source, [{ kind: 'unwrap', sid: g.newSid! }])
+    expect(u.source).not.toContain('data-group')
+    expect(indexHtml(u.source).length).toBe(indexHtml(SRC).length)
+  })
+  it('refuses to group an element with its own child', () => {
+    const h = sidOf(SRC, (e) => e.attrs.class?.value === 'c h'), em = sidOf(SRC, (e) => e.tag === 'em')
+    expect(() => applyEdits(SRC, [{ kind: 'wrap', sids: [h, em], open: '<div>' }])).toThrow(/inside/)
+  })
+})
+
 describe('authoring check', () => {
   it('passes a well-built ad and flags the things that break editing', async () => {
     const { lint } = await import('../server/html')

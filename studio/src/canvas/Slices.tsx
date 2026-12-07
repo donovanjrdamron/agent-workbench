@@ -7,7 +7,7 @@ import { create } from 'zustand'
 import { frames } from '../dom'
 import { finishEditing, flush } from '../commands'
 import { settled } from '../net'
-import { get, toast, useStore } from '../store'
+import { get, exported, toast, useStore } from '../store'
 
 export interface Slice { id: string; name: string; x: number; y: number; w: number; h: number }
 interface SliceState { design: string | null; list: Slice[]; sel: string | null; scale: number; format: 'png' | 'jpg'; busy: boolean; dir: string }
@@ -66,7 +66,7 @@ async function exportAll() {
     flush(); await settled(design)
     clearTimeout(saveT); await post('/api/slices', { design, slices: sorted(list) })
     const r = await post('/api/export-slices', { design, scale, format })
-    if (r.exported) { S({ dir: r.dir }); toast(`Exported ${r.exported.length} slice${r.exported.length > 1 ? 's' : ''} at ${scale}x`) } else toast(r.error || 'Export failed')
+    if (r.exported) { S({ dir: r.dir }); exported(r.dir + '/', `Exported ${r.exported.length} slice${r.exported.length > 1 ? 's' : ''} at ${scale}x`) } else toast(r.error || 'Export failed')
   } finally { S({ busy: false }) }
 }
 

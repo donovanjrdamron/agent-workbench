@@ -70,7 +70,7 @@ async function runExpand() {
     if (!r.ok) throw new Error(r.error || 'It did not work')
     say('Putting it together…')
     const fill = await loadImage(`/b/${encodeURIComponent(get().board)}/${r.path.split('/').map(encodeURIComponent).join('/')}`)
-    // finished picture: the filled canvas, cropped to the user's box, with the original laid back over it
+    // finished picture: the filled canvas, cropped to his box, with the original laid back over it
     const f = Math.min(1, KEEP / Math.max(W, H))
     const out = document.createElement('canvas'); out.width = Math.round(W * f); out.height = Math.round(H * f)
     const o = out.getContext('2d')!

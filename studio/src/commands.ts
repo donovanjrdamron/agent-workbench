@@ -48,7 +48,7 @@ export async function structural(design: string, edits: Edit[], then?: { edit?: 
   // Copy still being typed is saved first, and the design reloaded with it. (A panel button does not end the edit by itself.)
   if (editState) {
     const fin = finishEditing()
-    if (fin?.gone != null && fin.design === design) edits = edits.filter((e) => e.kind === 'insert' || e.sid !== fin.gone) // the emptied block is already deleted
+    if (fin?.gone != null && fin.design === design) edits = edits.filter((e) => e.kind === 'insert' || (e.kind === 'wrap' ? !e.sids.includes(fin.gone!) : e.sid !== fin.gone)) // the emptied block is already deleted
     if (!edits.length) return { ok: true }
   }
   flush()
@@ -787,7 +787,7 @@ export function startEditing(design: string, el: HTMLElement, at?: { x: number; 
     // Line by line: a "\n" in insertText makes Chrome wrap the following lines in <div>, and the block stops being plain copy.
     text.split('\n').forEach((line, i) => { if (i) doc.execCommand('insertLineBreak'); if (line) doc.execCommand('insertText', false, line) })
   }
-  // Switching to another app blurs the copy too, but that is not "done": the user is fetching words to paste. Focus comes back with the window.
+  // Switching to another app blurs the copy too, but that is not "done": he is fetching words to paste. Focus comes back with the window.
   const blur = () => setTimeout(() => { if (document.hasFocus() && editState?.el === el && Date.now() - panelPress > 600) finishEditing() }, 0)
   // Leaving has to work even when the copy has lost focus (after a press on the panel): the iframe takes the pointer
   // while editing, so the canvas never sees a click on another piece, and Escape goes to the iframe's body.
@@ -989,3 +989,114 @@ export function placeBelow(ids: string[]) {
 export const undo = async () => { flush(); await settledAll(); history_('undo') }
 export const redo = async () => { flush(); await settledAll(); history_('redo') }
 export { docOf }
+
+// ---------- groups (⌘G / ⇧⌘G), as in Figma ----------
+const num = (v: string) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0 }
+/** The layout box of an element in its parent's space (where its left / top count from), its translate included. */
+function placed(el: HTMLElement) {
+  const m = mover(el)
+  return { x: el.offsetLeft + (m.mode === 'tr' ? m.tx : 0), y: el.offsetTop + (m.mode === 'tr' ? m.ty : 0), w: el.offsetWidth, h: el.offsetHeight }
+}
+/** Put the selected pieces in a group: one new element around them, which then moves, scales and is picked as one. */
+export async function groupSelection() {
+  const { sel } = get()
+  const design = sel.design
+  const els = selected()
+  if (!design || !els.length) return
+  const parent = els[0].parentElement
+  if (!parent || els.some((el) => el.parentElement !== parent)) { toast('To group, pick pieces that sit side by side in the same layer (not one inside another).'); return }
+  if (els.some((el) => !/^(absolute|fixed)$/.test(getComputedStyle(el).position))) { toast('Only freely placed pieces can be grouped (not copy that flows down a page).'); return }
+  const bs = els.map(placed)
+  const gx = Math.round(Math.min(...bs.map((b) => b.x))), gy = Math.round(Math.min(...bs.map((b) => b.y)))
+  const gw = Math.round(Math.max(...bs.map((b) => b.x + b.w)) - gx), gh = Math.round(Math.max(...bs.map((b) => b.y + b.h)) - gy)
+  const zs = els.map((el) => parseInt(getComputedStyle(el).zIndex)).filter((z) => Number.isFinite(z))
+  const edits: Edit[] = els.map((el) => {
+    const cs = getComputedStyle(el)
+    // written on the piece itself: the file's CSS often places only the artboard's direct children (".ad > *")
+    const props: Record<string, string | null> = { ...(el.style.position ? {} : { position: cs.position }), left: `${Math.round(num(cs.left) - gx)}px`, top: `${Math.round(num(cs.top) - gy)}px` }
+    // pinned on both sides (inset: 0, a full-bleed photo): it keeps its size, placed from the group's top-left
+    if (cs.right !== 'auto' && (el.style.right || el.style.getPropertyValue('inset'))) { props.right = 'auto'; props.width = `${el.offsetWidth}px` }
+    if (cs.bottom !== 'auto' && (el.style.bottom || el.style.getPropertyValue('inset'))) { props.bottom = 'auto'; props.height = `${el.offsetHeight}px` }
+    return { kind: 'style', sid: sidOf(el), props }
+  })
+  const open = `<div data-group="1" style="position:absolute;left:${gx}px;top:${gy}px;width:${gw}px;height:${gh}px${zs.length ? `;z-index:${Math.max(...zs)}` : ''}">`
+  edits.push({ kind: 'wrap', sids: els.map(sidOf), open })
+  const r = await structural(design, edits, { select: true })
+  if (r.ok) toast(`Grouped ${els.length} ${els.length === 1 ? 'piece' : 'pieces'}. Double-click to go inside, ⇧⌘G to ungroup.`)
+}
+/** Take the selected groups apart: their pieces stay exactly where they are. */
+export async function ungroupSelection() {
+  const { sel } = get()
+  const design = sel.design
+  const groups = selected().filter((el) => el.hasAttribute('data-group'))
+  if (!design || !groups.length) { if (design && sel.sids.length) toast('Nothing to ungroup: pick a group first.'); return }
+  const gs = groups.map(sidOf).sort((a, b) => a - b)
+  const edits: Edit[] = [], kids: number[] = []
+  for (const g of groups) {
+    const cs = getComputedStyle(g), m = mover(g)
+    const ox = num(cs.left) + (m.mode === 'tr' ? m.tx : 0), oy = num(cs.top) + (m.mode === 'tr' ? m.ty : 0)
+    for (const c of Array.from(g.children) as HTMLElement[]) {
+      if (!c.hasAttribute('data-sid')) continue
+      kids.push(sidOf(c))
+      const cc = getComputedStyle(c)
+      if (/^(absolute|fixed)$/.test(cc.position)) edits.push({ kind: 'style', sid: sidOf(c), props: { left: `${Math.round(num(cc.left) + ox)}px`, top: `${Math.round(num(cc.top) + oy)}px`, ...(cc.zIndex === 'auto' && cs.zIndex !== 'auto' ? { 'z-index': cs.zIndex } : {}) } })
+    }
+  }
+  for (const g of [...gs].reverse()) edits.push({ kind: 'unwrap', sid: g })
+  const r = await structural(design, edits)
+  // every element after a removed group moves up one place in the file
+  if (r.ok) set({ afterLoad: { design, sid: null, sids: kids.map((k) => k - gs.filter((g) => g < k).length) } })
+}
+
+// ---------- align and distribute (⌥A ⌥D ⌥W ⌥S ⌥H ⌥V), as in Figma ----------
+export type Align = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' | 'hspace' | 'vspace'
+export function align(how: Align) {
+  const { sel, designs } = get()
+  const design = sel.design
+  const els = selected()
+  if (!design || !els.length) return
+  const bs = els.map((el) => rawBox(design, el))
+  // one piece lines up with its frame (or the group it is in); several line up with each other
+  const up = els.length === 1 ? parentSel(design, els[0]) : null
+  const d = designs[design]
+  const ref = els.length > 1 ? { x: Math.min(...bs.map((b) => b.x)), y: Math.min(...bs.map((b) => b.y)), w: 0, h: 0 } : up ? rawBox(design, up) : { x: d.x, y: d.y, w: d.w, h: d.h }
+  if (els.length > 1) { ref.w = Math.max(...bs.map((b) => b.x + b.w)) - ref.x; ref.h = Math.max(...bs.map((b) => b.y + b.h)) - ref.y }
+  const shift = new Map<HTMLElement, { dx: number; dy: number }>()
+  if (how === 'hspace' || how === 'vspace') {
+    if (els.length < 3) { toast('Distribute needs three or more pieces.'); return }
+    const x = how === 'hspace'
+    const idx = bs.map((_, i) => i).sort((a, b) => (x ? bs[a].x - bs[b].x : bs[a].y - bs[b].y))
+    const total = idx.reduce((n, i) => n + (x ? bs[i].w : bs[i].h), 0)
+    const gap = ((x ? ref.w : ref.h) - total) / (idx.length - 1)
+    let at = x ? ref.x : ref.y
+    for (const i of idx) { const cur = x ? bs[i].x : bs[i].y; shift.set(els[i], x ? { dx: at - cur, dy: 0 } : { dx: 0, dy: at - cur }); at += (x ? bs[i].w : bs[i].h) + gap }
+  } else {
+    els.forEach((el, i) => {
+      const b = bs[i]
+      const dx = how === 'left' ? ref.x - b.x : how === 'right' ? ref.x + ref.w - b.x - b.w : how === 'hcenter' ? ref.x + ref.w / 2 - b.x - b.w / 2 : 0
+      const dy = how === 'top' ? ref.y - b.y : how === 'bottom' ? ref.y + ref.h - b.y - b.h : how === 'vcenter' ? ref.y + ref.h / 2 - b.y - b.h / 2 : 0
+      shift.set(el, { dx, dy })
+    })
+  }
+  let moved = false
+  for (const [el, { dx, dy }] of shift) {
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+    style(design, [el], moveProps(mover(el), Math.round(dx), Math.round(dy)))
+    moved = true
+  }
+  if (moved) flush()
+}
+
+/** ⌥-drag, as in Figma: the pieces stay where they were and copies of them land where they were dragged. */
+export async function duplicateMoved(design: string, movers: Mover[], dx: number, dy: number) {
+  for (const m of movers) for (const [k, v] of Object.entries(moveProps(m, 0, 0))) { if (v === null) m.el.style.removeProperty(k); else m.el.style.setProperty(k, v) }
+  const tops = movers.filter((m) => !movers.some((o) => o !== m && o.el.contains(m.el)))
+  const size = (el: HTMLElement) => el.querySelectorAll('[data-sid]').length + 1
+  const info = tops.map((m) => ({ m, sid: sidOf(m.el), n: size(m.el) }))
+  // a copy goes right after its original in the file; every copy before it pushes it further down
+  const copySid = (i: (typeof info)[number]) => i.sid + i.n + info.filter((j) => j.sid < i.sid).reduce((t, j) => t + j.n, 0)
+  const edits: Edit[] = [...info].sort((a, b) => b.sid - a.sid).map((i) => ({ kind: 'duplicate', sid: i.sid }))
+  for (const i of info) edits.push({ kind: 'style', sid: copySid(i), props: moveProps(i.m, dx, dy) })
+  const r = await structural(design, edits)
+  if (r.ok) set({ afterLoad: { design, sid: null, sids: info.map(copySid) } })
+}

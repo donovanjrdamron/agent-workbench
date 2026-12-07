@@ -110,6 +110,7 @@ function pickAt(design: string, pt: { x: number; y: number }, deep: boolean): HT
     const svg = el.closest('svg')
     if (svg && (svg as Element) !== el && svg.hasAttribute('data-sid')) el = svg as unknown as HTMLElement
     if (deep) return el
+    el = groupOf(design, el)
     if (isWrapper(design, el)) return null
     // An inline bit of copy (em, span) stands for its text block. But a span sitting among
     // pictures and other pieces is its own thing, so it stays selectable on its own.
@@ -123,6 +124,20 @@ function pickAt(design: string, pt: { x: number; y: number }, deep: boolean): HT
   return null
 }
 
+/**
+ * As in Figma, a click inside a group picks the whole group, until he has gone into it (double-click, or something in
+ * it is already selected): then its pieces are picked directly. Nested groups open one level at a time.
+ */
+export function groupOf(design: string, el: HTMLElement): HTMLElement {
+  const { sel } = get()
+  const cur = sel.design === design && sel.sids.length ? elOf(design, sel.sids[0]) : null
+  const scope = cur?.parentElement || null // where he is working now: the layer the selection sits in
+  const chain: HTMLElement[] = []
+  for (let g = el.closest<HTMLElement>('[data-group]'); g && !isRoot(design, g); g = g.parentElement?.closest<HTMLElement>('[data-group]') || null) chain.unshift(g)
+  for (const g of chain) if (!scope || !(g === scope || g.contains(scope))) return g
+  return el
+}
+
 export const isPage = (design: string) => { const f = frames.get(design); return !!f && !f.art }
 
 /**
@@ -131,7 +146,7 @@ export const isPage = (design: string) => { const f = frames.get(design); return
  */
 export function isWrapper(design: string, el: Element): boolean {
   const d = get().designs[design]
-  if (!d) return false
+  if (!d || el.hasAttribute('data-group')) return false // a group was made on purpose: always pickable
   const b = boxOf(design, el)
   // only what is on the ad counts: a bottle that hangs a third off the edge covers far less than its size says
   const clipped = (Math.max(0, Math.min(b.x + b.w, d.x + d.w) - Math.max(b.x, d.x)) * Math.max(0, Math.min(b.y + b.h, d.y + d.h) - Math.max(b.y, d.y))) / (d.w * d.h)
@@ -151,6 +166,7 @@ export function isTextLeaf(el: Element): boolean {
 }
 
 export function label(el: Element): string {
+  if (el.hasAttribute('data-group')) return `Group${el.getAttribute('data-name') ? ` “${el.getAttribute('data-name')}”` : ''}`
   const cls = (el.getAttribute('class') || '').split(/\s+/).filter(Boolean).slice(0, 2).map((c) => '.' + c).join('')
   const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim()
   const txt = own || (isTextLeaf(el) ? (el.textContent || '').replace(/\s+/g, ' ').trim() : '')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tiny CLI so Claude sessions can keep the work board honest.
+"""Tiny CLI so Claude sessions can keep the work board honest.  (card help = commands + the full procedure)
   card list                      active cards (not Done)
   card start <id> [focus]        move card to Orchestrating (or Deep focus with "focus")
   card new "<title>" <brand> [focus]   create a card already in progress
@@ -11,7 +11,10 @@
                                  Design work (static ads, emails, web pages) goes on the brand's permanent board, in a
                                  folder and section of its own; it is picked from the title, or say which: ads|email|web.
                                  With a board name: link the card to that existing Studio board instead.
-  card remind <id|-> <when> "<what>" [--title "<few words>"]
+  card steps <id> [--json]        a card's steps, numbered (1 = first)
+card step <id> add "<text>" | done <n> | undo <n> | edit <n> "<text>" | rm <n> | set "<step 1>" "<step 2>" ...
+                               change a card's steps (the board shows them too)
+card remind <id|-> <when> "<what>" [--title "<few words>"]
                                  a follow-up or recurring job the user asked for ("hit me back in 30 min", "every morning
                                  check spend"). when: 30m, 2h, 5:30pm, tomorrow 9am, every 30m, every day 9am, every weekday 9am.
                                  It resumes this conversation in the background when due (even after this session closes
@@ -21,6 +24,49 @@
                                  New work that belongs on one of them goes there: card studio <id> "<board>"
 """
 import json, os, re, sys, time, fcntl
+
+PROCEDURE = """How to use the work board
+
+The user tracks their work on a local board. Touch it at exactly two moments, and never otherwise:
+  1. When the user starts a real task (not a quick question): run `card list`. If a card matches, `card start <id>`.
+     If none does, `card new "<short title>" <Project>`. Only once per task.
+  2. When you think that task is finished: `card done <id>`. This only marks the card "Ready for review": it stays in
+     its column and your session stays open. Never move a card to Done any other way (only the user does that, and
+     doing so closes its sessions).
+Don't mention the board in replies unless asked. If the user asks what they're working on, run `card list` and answer from it.
+
+Columns: in-progress work has two. Orchestrating = agent-heavy work the user runs several of at once (the default for
+`card start`/`card new`). Deep focus = one task getting the user's full attention; add `focus` (e.g. `card start <id> focus`)
+only when the user says it's a deep-focus task. Never move a card OUT of Deep focus yourself.
+
+Follow-ups and schedules: when the user asks you to check back, hit them back later, remind them, or do something on a
+schedule ("in 30 minutes", "every morning at 9"), use `card remind <id> <when> "<what to do and report>"` (`-` for the id
+if there is no card). Never use your own timers, loops or sleep. It resumes this conversation in the background when due,
+even after the session closes or the card is Done; the user sees the result in the board's Automations tab.
+`card reminders` lists them.
+
+Links: while working on a card's task, whenever a URL comes up that the user will need to get back to for that task
+(Shopify admin page, Notion/Google doc, deploy/preview URL, Figma file, PR, dashboard, video), add it silently:
+`card link <id> "<short label>" <url>`. Only links the user will actually reopen. It skips duplicates. Don't announce it.
+
+Studio board (plan + designs): a card may have a Studio board (`card list` shows `studio: <name>`): the user's plan for
+the task (sections, step boxes chained by arrows in order, notes on pictures/videos, links) on the same canvas as the
+HTML designs. When you start work on such a card, run `studio plan "<name>"` (CLI: ~/.claude/scripts/board/studio) and
+read it before planning: it lists file paths for every picture, video and design. Studio tells you how to build
+designs the user can edit when you save one there; follow it. Every board folder has an INDEX.md describing it.
+Put the task's design HTML in the task's own folder that `card studio <id>` prints (on a permanent board), otherwise in
+that board's folder (shown at the top of the plan), unless the project says otherwise. If the designs already live on
+another Studio board, link it: `card studio <id> "<board>"`.
+
+Permanent boards: every project/brand has one permanent Studio board per kind of design work:
+`<Brand> Static Ads`, `<Brand> Emails`, `<Brand> Web`. All static ads, email designs and web/page designs for that brand
+go there, never on a new board. `card studio <id>` picks the right one from the card's title (say
+`card studio <id> ads|email|web` if it guesses wrong) and prints the task's own folder: put that task's design files
+ONLY in that folder. Each folder shows as its own section, so never move, rename or touch other tasks' folders or
+sections. Other work (video planning, 3D, photography...) keeps a board of its own. Finishing a card never closes a
+permanent board. Cards without a Studio board may still have an old ~/.claude/scripts/board/canvases/<card id>.md:
+read it if it exists.
+"""
 DATA = os.path.join(os.path.dirname(os.path.realpath(__file__)), "board.json")
 
 def claude_pid():
@@ -124,6 +170,8 @@ def studio_board(cid, name=None):
     return 0
 
 def main(a):
+    if a and a[0] in ("help", "-h", "--help"):
+        print(__doc__.strip() + "\n\n" + PROCEDURE.strip()); return 0
     if a and a[0] == "boards":
         kept_path = os.path.join(os.path.dirname(DATA), "kept.json")
         try: kept = json.load(open(kept_path))
@@ -135,7 +183,16 @@ def main(a):
             print(f'{k}' + (f'  ({len(on)} active: ' + "; ".join(c["title"] for c in on) + ')' if on else ''))
         return 0
     if a and a[0] in ("remind", "reminders", "unremind"): return remind(a)
-    if not a or a[0] not in ("list","start","new","done","link","studio"):
+    if a and a[0] == "steps":
+        if len(a) < 2: print("need a card id"); return 1
+        c = next((c for c in json.load(open(DATA)).get("cards", []) if c["id"] == a[1]), None)
+        if not c: print("no card", a[1]); return 1
+        st = c.get("steps") or []
+        if "--json" in a: print(json.dumps(st)); return 0
+        for i, x in enumerate(st, 1): print(f'{i}. [{"x" if x.get("done") else " "}] {x.get("text","")}')
+        if not st: print("(no steps)")
+        return 0
+    if not a or a[0] not in ("list","start","new","done","link","studio","step"):
         print(__doc__.strip()); return 1
     if a[0] == "studio":
         if len(a) < 2: print("need a card id"); return 1
@@ -178,6 +235,24 @@ def main(a):
             while i < len(lines) and lines[i].startswith("- ["): i += 1
             lines.insert(i, f"- [{label}]({url})")
             c["notes"] = head + "**Links**\n" + "\n".join(lines)
+        elif a[0] == "step":
+            usage = 'usage: card step <id> add "<text>" | done <n> | undo <n> | edit <n> "<text>" | rm <n> | set "<a>" "<b>" ...'
+            if len(a) < 3: print(usage); return 1
+            c = next((c for c in cards if c["id"] == a[1]), None)
+            if not c: print("no card", a[1]); return 1
+            st = c.setdefault("steps", [])
+            op, rest = a[2], a[3:]
+            def nth():
+                try: n = int(rest[0])
+                except Exception: raise SystemExit(print(usage) or 1)
+                if not 1 <= n <= len(st): raise SystemExit(print(f"no step {n} (the card has {len(st)})") or 1)
+                return n - 1
+            if op == "add" and rest: st.append({"text": " ".join(rest), "done": False})
+            elif op in ("done", "undo") and rest: st[nth()]["done"] = op == "done"
+            elif op == "edit" and len(rest) > 1: st[nth()]["text"] = " ".join(rest[1:])
+            elif op == "rm" and rest: st.pop(nth())
+            elif op == "set": c["steps"] = st = [{"text": t, "done": False} for t in rest if t.strip()]
+            else: print(usage); return 1
         else:
             if len(a) < 2: print("need a card id"); return 1
             c = next((c for c in cards if c["id"] == a[1]), None)
@@ -192,7 +267,9 @@ def main(a):
         h = os.path.join(os.path.dirname(DATA), "history"); os.makedirs(h, exist_ok=True)
         shutil.copy2(DATA, os.path.join(h, time.strftime("%Y%m%d-%H%M%S-") + str(time.time_ns() % 10**6) + ".json"))
         tmp = DATA + ".tmp"; json.dump(b, open(tmp, "w"), indent=1); os.replace(tmp, DATA)
-        if a[0] == "link": print(f'linked on {c["id"]}: {a[2]}')
+        if a[0] == "step":
+            for i, x in enumerate(c.get("steps") or [], 1): print(f'{i}. [{"x" if x.get("done") else " "}] {x.get("text","")}')
+        elif a[0] == "link": print(f'linked on {c["id"]}: {a[2]}')
         elif a[0] == "done": print(f'{c["id"]} -> Ready for review: {c["title"]}\n  (it stays in {c["status"]} and this session stays open; the user moves it to Done)')
         else: print(f'{c["id"]} -> {c["status"]}: {c["title"]}')
     return 0

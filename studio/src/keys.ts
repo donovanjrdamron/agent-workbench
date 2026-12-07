@@ -1,5 +1,5 @@
 import { applyGrade, closeGrade, copyImage, useGrade } from './grade'
-import { adoptClip, clipText, copy, copyFrames, duplicateFrames, pasteFrames, selectedFrames, deleteSelection, removeDesigns, style, duplicate, editSelected, finishEditing, fitAll, fitSelection, insertImages, nudge, paste, redo, selectParent, undo, undoStyle, zOrder, zoomTo } from './commands'
+import { adoptClip, align, groupSelection, ungroupSelection, clipText, copy, copyFrames, duplicateFrames, pasteFrames, selectedFrames, deleteSelection, removeDesigns, style, duplicate, editSelected, finishEditing, fitAll, fitSelection, insertImages, nudge, paste, redo, selectParent, undo, undoStyle, zOrder, zoomTo } from './commands'
 import { get, select, selectFrames, set, toast, type Tool } from './store'
 import { addFiles, addLink, addMedia, copyItems, duplicateItems, flipItems, hasItemClip, looksLikeUrl, mediaFiles, nudgeItems, pasteItems, removeItems, selectAllItems, selectItems, startEdit, viewCenter } from './items'
 import { elOf, isPage, piecesOf, sidOf } from './dom'
@@ -45,6 +45,7 @@ export function installKeys() {
     if (typing(e.target) && !get().ask) { if (e.key === 'Escape') (e.target as HTMLElement).blur(); return }
     const s = get()
     if (s.ask) { if (e.key === 'Escape') s.ask.resolve(false); return } // a question is open: nothing else fires
+    if (e.key === 'Escape' && (s.using || s.notesOpen || s.archiveOpen)) { set({ using: null, notesOpen: null, archiveOpen: false }); e.preventDefault(); return }
     const mod = e.metaKey || e.ctrlKey
     const k = e.key.toLowerCase()
     const done = () => e.preventDefault()
@@ -61,6 +62,12 @@ export function installKeys() {
     }
     if (mod && k === 'x') { if (s.sel.sids.length) { copy(); deleteSelection() } return done() } // never the whole design
     if (mod && k === 'd') { if (selectedFrames().length) duplicateFrames(); else duplicate(); return done() }
+    if (mod && k === 'g' && s.sel.sids.length) { e.shiftKey ? ungroupSelection() : groupSelection(); return done() }
+    // align and distribute, as in Figma (on a Mac ⌥ turns the letter into a symbol, so read the key itself)
+    if (e.altKey && !e.metaKey && s.sel.sids.length) {
+      const how = e.ctrlKey ? ({ KeyH: 'hspace', KeyV: 'vspace' } as const)[e.code as 'KeyH'] : ({ KeyA: 'left', KeyD: 'right', KeyW: 'top', KeyS: 'bottom', KeyH: 'hcenter', KeyV: 'vcenter' } as const)[e.code as 'KeyA']
+      if (how) { align(how); return done() }
+    }
     if (mod && k === 'a') { // everything in the selected ad, else every planning object on the board
       if (s.sel.design && !s.designs[s.sel.design]?.loose) select(s.sel.design, piecesOf(s.sel.design).map(sidOf))
       else { selectAllItems(); selectFrames(get().order.filter((id) => !get().designs[id]?.loose), get().isel) }
@@ -90,7 +97,18 @@ export function installKeys() {
     if (k === 'backspace' || k === 'delete') { if (!e.repeat) { if (s.dsel.length) removeDesigns(s.dsel); else deleteSelection() } return done() } // a held key deletes one thing, not the next and then the design
     if (k === 'escape' && s.dsel.length) { select(null); return done() }
     if (k === 'escape') { if (s.openComment) set({ openComment: null }); else if (s.tool !== 'move') set({ tool: 'move' }); else if (s.sel.sids.length) selectParent(); else select(null); return done() }
+    if (k === 'enter' && e.shiftKey) { selectParent(); return done() }
+    if (k === 'enter' && s.sel.design && s.sel.sids.length) { // a group (or any container that is not copy): select what is inside it
+      const kids = s.sel.sids.flatMap((x) => { const el = elOf(s.sel.design!, x); return el && el.hasAttribute('data-group') ? Array.from(el.children).filter((c) => c.hasAttribute('data-sid')).map(sidOf) : [] })
+      if (kids.length) { select(s.sel.design, kids); return done() }
+    }
     if (k === 'enter') { editSelected(); return done() }
+    if (k === 'tab' && s.sel.design && s.sel.sids.length === 1) { // the next (⇧: previous) piece beside it
+      const el = elOf(s.sel.design, s.sel.sids[0]), sibs = el?.parentElement ? Array.from(el.parentElement.children).filter((c) => c.hasAttribute('data-sid') && getComputedStyle(c).display !== 'none' && !['STYLE', 'SCRIPT'].includes(c.tagName)) : []
+      const i = el ? sibs.indexOf(el) : -1
+      if (i >= 0 && sibs.length > 1) select(s.sel.design, [sidOf(sibs[(i + (e.shiftKey ? -1 : 1) + sibs.length) % sibs.length])])
+      return done()
+    }
     if (k.startsWith('arrow')) {
       const d = e.shiftKey ? 10 : 1
       nudge(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0)
@@ -100,8 +118,9 @@ export function installKeys() {
     if (!e.shiftKey && !e.altKey && TOOL_KEYS[k]) { set({ tool: TOOL_KEYS[k], ...(k === 'v' ? { scaleMode: false } : {}) }); return done() }
   }
   window.addEventListener('keydown', down)
-  window.addEventListener('keyup', (e) => { if (e.code === 'Space') set({ space: false }) })
-  window.addEventListener('blur', () => set({ space: false }))
+  window.addEventListener('keyup', (e) => { if (e.code === 'Space') set({ space: false }); if (e.key === 'Alt') set({ alt: false }) })
+  window.addEventListener('keydown', (e) => { if (e.key === 'Alt' && !get().alt && !typing(e.target)) set({ alt: true }) })
+  window.addEventListener('blur', () => set({ space: false, alt: false }))
   const images = (dt: DataTransfer | null) => [...(dt?.files || [])].filter((f) => f.type.startsWith('image/'))
   const toSelected = (files: File[]) => {
     const s = get()

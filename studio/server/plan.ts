@@ -12,13 +12,16 @@ export function planOf(name: string, root: string, b: Board): string {
   const notesOf = new Map<string, Item[]>()
   for (const i of items) if (i.attach && byItem.has(i.attach)) notesOf.set(i.attach, [...(notesOf.get(i.attach) || []), i])
   const comments = b.comments.filter((c) => !c.resolved)
+  const notes = b.notes || {}
+  // the how-to-use notes beside a design or clip, in full: they are what an agent needs to use it well
+  const howTo = (key: string, rel: string) => notes[key] ? `\n    How to use it (from ${path.join(root, rel)}.md):\n${notes[key].trimEnd().split('\n').map((l) => '      ' + l).join('\n')}` : ''
 
   const label = (i: Item): string => {
     if (i.kind === 'box') return clean(i.text) ? `[${clean(i.text)}]` : '[empty box]'
     if (i.kind === 'text') return `"${clean(i.text)}"`
-    if (i.kind === 'image') return `Image: ${path.join(root, i.src || '')}`
-    if (i.kind === 'video') return `Video file: ${path.join(root, i.src || '')}`
-    if (i.kind === 'file') return `File: ${path.join(root, i.src || '')}`
+    if (i.kind === 'image') return `Image: ${path.join(root, i.src || '')}${howTo(i.id, i.src || '')}`
+    if (i.kind === 'video') return `Video file: ${path.join(root, i.src || '')}${clean(i.text) ? ` (${clean(i.text)})` : ''}${howTo(i.id, i.src || '')}`
+    if (i.kind === 'file') return `File: ${path.join(root, i.src || '')}${howTo(i.id, i.src || '')}`
     if (i.kind === 'link') return `Link: ${i.url}${clean(i.text) && clean(i.text) !== i.url ? ` (${clean(i.text)})` : ''}`
     return i.kind
   }
@@ -27,7 +30,7 @@ export function planOf(name: string, root: string, b: Board): string {
   for (const d of b.designs) {
     const open = comments.filter((c) => c.design === d.id)
     const what = d.loose ? 'Loose piece' : 'Design'
-    const lab = `${what}: ${d.title || d.id} — file ${path.join(root, d.id)} (${d.w}×${d.h})` + (open.length ? `\n    Open comments: ${open.map((c) => `"${clean(c.text)}"${c.target ? ` on ${c.target}` : ''}`).join('; ')}` : '')
+    const lab = `${what}: ${d.title || d.id} — file ${path.join(root, d.id)} (${d.w}×${d.h})` + howTo(d.id, d.id) + (open.length ? `\n    Open comments: ${open.map((c) => `"${clean(c.text)}"${c.target ? ` on ${c.target}` : ''}`).join('; ')}` : '')
     nodes.set(d.id, { id: d.id, x: d.x, y: d.y, w: d.w, h: d.h, kind: 'design', label: lab })
   }
   const line = (n: Node) => {
@@ -102,5 +105,10 @@ export function planOf(name: string, root: string, b: Board): string {
   }
   const elsewhere = comments.filter((c) => !nodes.has(c.design))
   if (elsewhere.length) { out.push('## Other open comments'); for (const c of elsewhere) out.push(`- ${c.design || `On ${c.target || 'the board'}`}: "${clean(c.text)}"`); out.push('') }
+  if (b.archived?.length) {
+    out.push('## Archived (off the canvas, not loaded; the files are still in place)')
+    for (const a of b.archived) out.push(`- ${a.name}: ${a.designs} designs, ${a.items} board objects — ${a.folders.map((f) => path.join(root, f)).join(', ')}. Put back: studio unarchive "${name}" "${a.name}"`)
+    out.push('')
+  }
   return out.join('\n').trimEnd() + '\n'
 }

@@ -1,8 +1,8 @@
 # Building designs that stay editable on the board
 
-For agents. Studio shows your HTML files live on a canvas where the user clicks, drags, resizes and retypes things by hand. Their edits are written back into your file. How you structure the HTML decides whether that works well.
+For agents. Studio shows your HTML files live on a canvas where the user clicks, drags, resizes and retypes things by hand. The user's edits are written back into your file. How you structure the HTML decides whether that works well.
 
-**Check your file before you hand it over:** `studio check <board> <design>`. It flags everything below marked **(checked)**.
+**Check your file before you hand it over:** `apps/studio/bin/studio check <board> <design>`. It flags everything below marked **(checked)**.
 
 ## The one idea
 
@@ -54,7 +54,7 @@ body{margin:0}
 - To centre something, give it a width and a `left` (`left:80px;width:920px;text-align:center`), not `left:0;right:0`.
 - **Keep position inline and look in classes.** Position is what the user changes most, and inline values are what the board edits.
 - **Class names are the user's layer names.** The user sees `div.headline`, `img.hero`, `div.badge` in the Elements list. Name pieces for what they are, not `.c`, `.h2`, `.x1`. **(checked: unnamed top-level elements)**
-- **Declare the palette on `:root`** as custom properties (`:root{--oxblood:#812221;--cream:#FCFCF7}`). Those become the colour dots in their panel, named after the variable. A file that declares none gets a few default dots.
+- **Declare the palette on `:root`** as custom properties (`:root{--oxblood:#812221;--cream:#FCFCF7}`). Those become the colour dots in the user's panel, named after the variable. A file that declares none gets the default dots.
 - **Load every font the design may use.** The user's font list is the families the file's elements use, plus system fonts. A font the file does not load is not offered.
 
 ### Text
@@ -79,12 +79,13 @@ body{margin:0}
 - If several pieces must travel together (a badge with an icon and label, a comparison card), wrap them in **one** absolutely positioned container and lay out the inside with flexbox. The user clicks a child, presses Esc to get the group, and drags the group.
 - **Keep a group to 20 elements or fewer.** Bigger containers are treated as background and cannot be clicked as a unit. **(checked)**
 - Don't nest groups more than two deep. Flat beats clever.
+- **Glass tiles (frosted cards over a photo): build them so the user's Glass panel can edit them.** `backdrop-filter: blur(<n>px) saturate(<n>) brightness(<n>)`, the tint as `background-color` (an rgba), the rim as a `border` in `rgba(255,255,255,a)`, and any sheen only as `background-image: linear-gradient(<deg>deg, rgba(255, 255, 255, a) 0%, rgba(255, 255, 255, 0) 65%)`. Over a bright patch of photo, darken the tint so the text still reads. **(Dec 1)**
 
 ### Things that break editing
 
 - **No `<script>` that builds content.** Elements created by script cannot be selected or edited. Write the final HTML. **(checked)**
 - **No `::before` / `::after` for anything visible the user might want to change.** Pseudo-elements cannot be selected. Decorative empty ones are fine. **(checked)**
-- **No `!important`.** Their edits are inline styles and lose to it. **(checked)**
+- **No `!important`.** The user's edits are inline styles and lose to it. **(checked)**
 - **No `pointer-events:none`** on real content. The user can't click it. **(checked)**
 - **No `scale()` or `rotate()` on containers.** The user's drag distances inside come out wrong. Rotating a single picture or label is fine.
 - No CSS animations or transitions in static ads.
@@ -96,12 +97,12 @@ body{margin:0}
 - **Declare the page's width** in `<head>`: `<meta name="studio:width" content="600">` for an email (the width of the email table itself, normally 600). The board frame and every export use it, so the frame is exactly the email with no grey margin either side. **(checked)**
 - The email table's own width is that same number, and `body` has no margin, so nothing sits outside it.
 - Same text rule: one block of copy per element (`<p>`, `<td>` with only text). Same picture rule: `<img>`.
-- Their edits come first. After the user's pass, tidy what the user moved into clean positions if it needs it, never back to where it was.
+- The user's edits come first. After the user's pass, tidy what the user moved into clean positions if it needs it, never back to where it was.
 
-## Working with their edits
+## Working with the user's edits
 
 1. **Before touching a file:** `studio changes <board> <design>` and `studio comments <board> <design>`. `studio diff` shows the same thing as a diff of your file.
-2. **What their edits look like in your file:**
+2. **What the user's edits look like in your file:**
    - `style="left:96px;top:140px"` changed values: the user moved it.
    - `translate:12px -30px`: the user moved something that had no clean `left`/`top`. Fold it into the position when you next edit.
    - `width` / `height` / `font-size` / `color` / `letter-spacing` inline: the user restyled it.
@@ -120,10 +121,14 @@ body{margin:0}
 6. `studio accept <board> <design>` once you have read and handled the user's changes, so the next `changes` starts clean. Without a design it accepts the whole board.
 7. **Saving while the user works is safe.** If you save a design the user is editing, the user's next edit on it is refused and the canvas reloads your version; the user never overwrites it. Only text the user was typing in that design at that very moment is dropped (the user is told).
 
+## Anything meant to be reused gets notes (Dec 2)
+
+A library piece (a motion graphic, a template, a reusable layout) gets a notes file beside it: when to use it, what it is for, how to apply it, what to avoid. `studio notes <board> <design|file> --set "..."` or write `<file>.md` yourself. The user sees them behind a small **i**, other agents read them in `studio plan` and `INDEX.md`. Keep the notes out of the design itself, so the board stays clean.
+
 ## Before you say it's ready
 
 ```bash
-S=apps/studio/bin/studio
+S=~/.claude/scripts/board/studio
 $S check  <board> <design>      # must come back clean, or explain each remaining note
 $S tree   <board> <design>      # this is the user's Elements list: are the names clear, is it flat?
 $S shot   <board> <design>      # look at it

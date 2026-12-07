@@ -70,7 +70,7 @@ export function Color({ color, alpha, onChange }: { color: string; alpha: number
   const [hex, setHex] = useState(color.replace('#', '').toUpperCase())
   useEffect(() => setHex(color.replace('#', '').toUpperCase()), [color])
   const cancel = useRef(false)
-  const typed = useRef(false) // only a hex the user actually typed is applied: clicking into the field and out again changes nothing
+  const typed = useRef(false) // only a hex he actually typed is applied: clicking into the field and out again changes nothing
   const full = /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000'
   // Picking a colour for something fully transparent (no background yet) means "make it this colour", not "this colour at 0%".
   const solid = alpha === 0 ? 1 : alpha

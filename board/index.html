@@ -103,6 +103,9 @@ h1{font-size:32px;font-weight:700;margin:0 0 24px;letter-spacing:-.01em}
 .au{max-width:760px;margin:8px 0 0}
 .au h4{margin:22px 0 6px;font-size:12px;font-weight:600;color:var(--faint)}
 .au h4:first-child{margin-top:4px}
+.au h4.au-fin{display:flex;align-items:center;gap:8px}
+.au h4.au-fin button{font-size:12px;font-weight:500;color:var(--faint);padding:1px 7px;border-radius:6px;cursor:pointer}
+.au h4.au-fin button:hover{background:var(--hover,rgba(127,127,127,.12));color:var(--text)}
 .au-empty{color:var(--muted);padding:56px 12px;text-align:center;line-height:1.7}
 .au-empty b{color:var(--text);font-weight:600;display:block;margin-bottom:2px}
 .au-list{border:1px solid var(--line);border-radius:12px;overflow:visible}
@@ -229,6 +232,7 @@ h1{font-size:32px;font-weight:700;margin:0 0 24px;letter-spacing:-.01em}
 .todaysep{display:flex;align-items:center;gap:8px;color:var(--text);font-size:11.5px;font-weight:600;margin:6px 2px;user-select:none}
 .todaysep::before,.todaysep::after{content:"";flex:1;height:1.5px;background:var(--accent);opacity:.55;border-radius:1px}
 .todaysep span{color:var(--faint);font-weight:400}
+.todaysep .laterbtn{margin-left:2px;align-items:center;gap:4px;font-weight:400;font-size:11px}.todaysep .laterbtn span{color:var(--faint)}
 .ag-send{position:relative}
 .ag-cmds{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:4;max-height:280px;overflow-y:auto;background:var(--bg);border-radius:10px;box-shadow:var(--peek-shadow);padding:4px}
 .ag-cmd{display:flex;gap:10px;align-items:baseline;width:100%;padding:6px 8px;border-radius:6px;text-align:left;font-size:13px}
@@ -696,7 +700,7 @@ async function pollAutos(){
     const j = await (await fetch("/api/automations")).json();
     const sig = JSON.stringify(j);
     const active = j.items.filter(a => a.status === "active").length, c = $("#autocount");
-    c.textContent = j.unread ? j.unread : active ? " " + active : ""; c.classList.toggle("new", !!j.unread);
+    c.textContent = active ? " " + active : ""; c.classList.remove("new");   // no blue unread number on this tab
     c.title = j.unread ? `${j.unread} new result${j.unread > 1 ? "s" : ""}` : "";
     if(sig === autoSig) return;
     const cardsChanged = JSON.stringify(autos.map(a => [a.card, a.status, a.next])) !== JSON.stringify(j.items.map(a => [a.card, a.status, a.next]));
@@ -705,7 +709,8 @@ async function pollAutos(){
     else if(view === "board" && cardsChanged) later(renderLists);
   }catch(e){}
 }
-let autoMenu = null;
+let autoMenu = null, hideDone = false;
+try{ hideDone = localStorage.getItem("autoHideDone") === "1"; }catch(e){}
 const tilde = p => String(p || "").replace(/^\/Users\/[^/]+/, "~");
 function renderAutos(){
   const plain = t => String(t || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
@@ -755,7 +760,8 @@ function renderAutos(){
   const act = autos.filter(a => a.status === "active"), paused = autos.filter(a => a.status === "paused"), done = autos.filter(a => a.status === "done").sort((x, y) => ((y.runs || []).at(-1)?.ts || 0) - ((x.runs || []).at(-1)?.ts || 0));
   const group = (name, list) => list.length ? `<h4>${name}</h4><div class="au-list">${list.map(item).join("")}</div>` : "";
   $("#view").innerHTML = `<div class="au">${!autos.length ? `<div class="au-empty"><b>Nothing scheduled</b>Ask any agent to "check back in 30 minutes" or "every morning at 9, check …".<br>It sets it up here, and it keeps running even after its card is Done.</div>` : ""}
-    ${group("Upcoming", act)}${group("Paused", paused)}${group("Finished", done.slice(0, 30))}</div>`;
+    ${group("Upcoming", act)}${group("Paused", paused)}${done.length ? `<h4 class="au-fin">Finished${hideDone ? ` · ${done.length}` : ""}<button type="button" id="au-hide">${hideDone ? "Show" : "Hide"}</button></h4>${hideDone ? "" : `<div class="au-list">${done.slice(0, 30).map(item).join("")}</div>`}` : ""}</div>`;
+  const hb = $("#au-hide"); if(hb) hb.onclick = () => { hideDone = !hideDone; try{ localStorage.setItem("autoHideDone", hideDone ? "1" : "0"); }catch(e){} renderAutos(); };
   const call = (id, a, body) => fetch(`/api/automations/${id}/${a}`, {method: "POST", body: body ? JSON.stringify(body) : undefined}).then(r => r.json()).then(j => { if(j.error) alert(j.error); autoSig = ""; pollAutos(); });
   document.querySelectorAll(".au-i").forEach(el => {
     const id = el.dataset.id;
@@ -780,16 +786,24 @@ function renderAutos(){
 }
 document.addEventListener("pointerdown", e => { if(autoMenu && !e.target.closest(".au-menu, .au-more")){ autoMenu = null; if(view === "auto") renderAutos(); } });
 
+/* ---------- support: an optional tab with another local page (none in this copy) ---------- */
+window.addEventListener("message", e => { if(e.data && typeof e.data.supportOpen === "number"){ const c = $("#supportcount"); c.textContent = e.data.supportOpen || ""; c.classList.toggle("new", e.data.supportOpen > 0); } });
+
 /* ---------- views ---------- */
 function render(){
   renderFilters();
   $("#filters").style.visibility = view === "board" ? "" : "hidden";
   $("#newbtn").style.visibility = view === "board" ? "" : "hidden";
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.v===view));
-  view === "studio" ? renderStudio() : view === "auto" ? renderAutos() : renderBoard();
+  $("#view").style.display = view === "support" ? "none" : ""; const sf = $("#supportframe"); if(sf) sf.style.display = view === "support" ? "block" : "none";
+  if(view !== "support") view === "studio" ? renderStudio() : view === "auto" ? renderAutos() : renderBoard();
   if(openId) renderPeek();
 }
-let hideDone = (() => { try { return localStorage.getItem("hideDone") === "1"; } catch(e) { return false; } })();
+// any column can be hidden with its eye button (kept per browser; the old Done-only setting carries over)
+let hideCols = (() => { try { const h = new Set(JSON.parse(localStorage.getItem("hideCols") || "[]")); if(localStorage.getItem("hideDone") === "1") h.add("Done"); return h; } catch(e) { return new Set(); } })();
+// the eye on the "Today's goal" line in Next: hide every task below it (later), so only today's show
+let hideLater = (() => { try { return localStorage.getItem("hideLater") === "1"; } catch(e) { return false; } })();
+const eyeBtn = s => { const h = hideCols.has(s); return `<button class="eyebtn" data-s="${s}" title="${h?"Show":"Hide"} ${s.toLowerCase()} tasks">${h?EYE_ON:EYE_OFF}</button>`; };
 const EYE_OFF = `<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 8s2.3-4 6-4 6 4 6 4-2.3 4-6 4-6-4-6-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>`;
 const EYE_ON = `<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 8s2.3-4 6-4 6 4 6 4-2.3 4-6 4-6-4-6-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.3"/></svg>`;
 /* ---------- search the Done column ---------- */
@@ -873,7 +887,7 @@ function snippet(text, qs){
 }
 function doneCards(list){
   const q = doneQ.trim();
-  if(!q) return hideDone ? "" : list.map(c => cardHTML(c)).join("");
+  if(!q) return hideCols.has("Done") ? "" : list.map(c => cardHTML(c)).join("");
   const hits = searchDone(list, q);
   return `<div class="dhits">${hits.length ? `${hits.length} result${hits.length > 1 ? "s" : ""}` : "Nothing matches"}</div>` + hits.map(h => cardHTML(h.c, h)).join("");
 }
@@ -885,7 +899,7 @@ function loadSessIndex(){
 function fillDone(){
   const col = document.querySelector('.col[data-s="Done"]'); if(!col) return;
   const all = visible().filter(c => c.status === "Done").sort(byOrder);
-  col.classList.toggle("collapsed", hideDone && !doneQ.trim());
+  col.classList.toggle("collapsed", hideCols.has("Done") && !doneQ.trim());
   col.querySelector(".dsearch").classList.toggle("has", !!doneQ);
   col.querySelector(".cards").innerHTML = doneCards(all);
   bindCards();
@@ -910,22 +924,24 @@ function renderBoard(){
     const busy = c => agents[c.id]?.state === "working";
     const list = [...all.filter(c=>!busy(c)), ...all.filter(busy)];   // cards an agent is working on sink to the bottom
     const nBusy = all.filter(busy).length;
-    const hidden = s === "Done" && hideDone;
+    const hidden = hideCols.has(s);
     if(s === "Next"){   // above the line: today's goal; below: later
       const today = all.filter(c=>c.today), later = all.filter(c=>!c.today);
-      return `<div class="col" data-s="${s}">
-      <div class="colhead"><span class="pill ${PILL[s]}">${s}</span></div>
-      <div class="cards">${today.map(c => cardHTML(c)).join("")}<div class="todaysep" title="Drag cards above this line for today, below it for later">↑ Today's goal</div>${later.map(c => cardHTML(c)).join("")}</div></div>`;
+      return `<div class="col ${hidden ? "collapsed" : ""}" data-s="${s}">
+      <div class="colhead"><span class="pill ${PILL[s]}">${s}</span>${eyeBtn(s)}</div>
+      <div class="cards">${hidden ? "" : `${today.map(c => cardHTML(c)).join("")}<div class="todaysep" title="Drag cards above this line for today, below it for later">↑ Today's goal${later.length ? `<button class="eyebtn laterbtn" title="${hideLater ? "Show" : "Hide"} the ${later.length} task${later.length > 1 ? "s" : ""} below the line">${hideLater ? EYE_ON : EYE_OFF}${hideLater ? `<span>${later.length} hidden</span>` : ""}</button>` : ""}</div>${hideLater ? "" : later.map(c => cardHTML(c)).join("")}`}</div></div>`;
     }
     if(s === "Done") return `<div class="col ${hidden && !doneQ.trim() ? "collapsed" : ""}" data-s="${s}">
-      <div class="colhead"><span class="pill ${PILL[s]}">${s}</span><label class="dsearch${doneQ ? " has" : ""}" title="Search done tasks: titles, notes, links, steps, Studio boards and what you asked their sessions">${SEARCH_ICON}<input id="dq" placeholder="Search" value="${esc(doneQ)}" autocomplete="off" spellcheck="false"><button class="x" title="Clear">×</button></label><button class="eyebtn" title="${hidden?"Show":"Hide"} done tasks">${hidden?EYE_ON:EYE_OFF}</button></div>
+      <div class="colhead"><span class="pill ${PILL[s]}">${s}</span><label class="dsearch${doneQ ? " has" : ""}" title="Search done tasks: titles, notes, links, steps, Studio boards and what you asked their sessions">${SEARCH_ICON}<input id="dq" placeholder="Search" value="${esc(doneQ)}" autocomplete="off" spellcheck="false"><button class="x" title="Clear">×</button></label>${eyeBtn(s)}</div>
       <div class="cards">${doneCards(list)}</div></div>`;
     return `<div class="col ${s==="Deep focus" && list.length>1 ? "overload" : ""} ${hidden ? "collapsed" : ""}" data-s="${s}">
-      <div class="colhead"><span class="pill ${PILL[s]}">${s}</span></div>
+      <div class="colhead"><span class="pill ${PILL[s]}">${s}</span>${eyeBtn(s)}</div>
       <div class="cards">${hidden ? "" : list.map((c, i) => (nBusy && nBusy < list.length + 1 && i === list.length - nBusy ? `<div class="worksep">Working</div>` : "") + cardHTML(c)).join("")}</div></div>`;
   }).join("")}</div>`;
-  const eb = document.querySelector(".eyebtn");
-  if (eb) eb.onclick = () => { hideDone = !hideDone; try { localStorage.setItem("hideDone", hideDone ? "1" : "0"); } catch(e) {} renderLists(); };
+  const lb = document.querySelector(".laterbtn");
+  if(lb) lb.onclick = e => { e.stopPropagation(); hideLater = !hideLater; try { localStorage.setItem("hideLater", hideLater ? "1" : ""); } catch(e) {} renderLists(); };
+  document.querySelectorAll(".eyebtn:not(.laterbtn)").forEach(b => b.onclick = () => { const s = b.dataset.s; hideCols.has(s) ? hideCols.delete(s) : hideCols.add(s);
+    try { localStorage.setItem("hideCols", JSON.stringify([...hideCols])); localStorage.removeItem("hideDone"); } catch(e) {} renderLists(); });
   bindDoneSearch();
   if(had){ const i = $("#dq"); i.focus(); i.setSelectionRange(...had); }   // a background refresh must not steal the search box
   bindCards();
@@ -2083,7 +2099,7 @@ setInterval(async () => {
 
 /* ---------- wiring ---------- */
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => { view = t.dataset.v; try{ localStorage.setItem("view", view); }catch(e){} render(); if(view === "studio") loadStudio(); if(view === "auto") pollAutos(); });
-try{ const v = localStorage.getItem("view"); if(v === "studio" || v === "auto") view = v; }catch(e){}
+try{ const v = localStorage.getItem("view"); if(v === "studio" || v === "auto" || v === "support" && $("#supportframe")) view = v; }catch(e){}
 $("#newbtn").onclick = () => newCard("Next");
 $("#scrim").onclick = closePeek;
 let escEaten = false;
