@@ -204,3 +204,14 @@ export async function uploadMedia(file: File): Promise<string> {
   if (!r.ok || !j.path) throw new Error(j.error || 'upload failed')
   return j.path
 }
+
+/** Rename a board (only the name shown; cards, pins and agents keep using its real name) and/or move it to another Studio. */
+export async function setBoard(name: string, change: { title?: string; studio?: string }) {
+  const r = await fetch('/api/boards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ set: name, ...change }) })
+  const j = await r.json().catch(() => ({}))
+  await refreshBoards()
+  return r.ok ? { ok: true } : { ok: false, error: (j as { error?: string }).error || 'Could not save that' }
+}
+/** The name a board is shown by, and the Studio it is listed under. */
+export const shownName = (name: string) => get().boards.find((b) => b.name === name)?.title || name
+export const studioName = (name: string) => get().boards.find((b) => b.name === name)?.studio || ''

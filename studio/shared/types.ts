@@ -25,7 +25,7 @@ export interface Comment {
   resolved: boolean
   replies: { by: string; text: string; ts: number }[]
   ts: number
-  /** The agent asked him to approve or deny something: his choice and when he made it (none yet: still waiting on him). */
+  /** The agent asked the user to approve or deny something: the user's choice and when the user made it (none yet: still waiting on the user). */
   ask?: { choice?: 'approve' | 'deny'; at?: number }
 }
 

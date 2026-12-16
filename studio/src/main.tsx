@@ -6,5 +6,10 @@ import { installKeys } from './keys'
 
 import { REVIEW } from './mode'
 
-if (!REVIEW) installKeys()
-createRoot(document.getElementById('root')!).render(<Editor />)
+const root = createRoot(document.getElementById('root')!)
+if (!REVIEW && new URLSearchParams(location.search).has('timeline')) {
+  import('./timeline/Timeline').then(({ Timeline }) => root.render(<Timeline />))
+} else {
+  if (!REVIEW) installKeys()
+  root.render(<Editor />)
+}

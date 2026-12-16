@@ -256,3 +256,7 @@ export function flipItems(axis: 'x' | 'y') {
 export function selectAllItems() {
   selectItems(Object.values(get().items).filter((i) => i.kind !== 'arrow' && !i.attach).map((i) => i.id))
 }
+
+export function openTimeline(id: string) {
+  location.assign('/?' + new URLSearchParams({ board: get().board, timeline: id }))
+}

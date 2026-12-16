@@ -125,13 +125,13 @@ function pickAt(design: string, pt: { x: number; y: number }, deep: boolean): HT
 }
 
 /**
- * As in Figma, a click inside a group picks the whole group, until he has gone into it (double-click, or something in
+ * As in Figma, a click inside a group picks the whole group, until the user has gone into it (double-click, or something in
  * it is already selected): then its pieces are picked directly. Nested groups open one level at a time.
  */
 export function groupOf(design: string, el: HTMLElement): HTMLElement {
   const { sel } = get()
   const cur = sel.design === design && sel.sids.length ? elOf(design, sel.sids[0]) : null
-  const scope = cur?.parentElement || null // where he is working now: the layer the selection sits in
+  const scope = cur?.parentElement || null // where the user is working now: the layer the selection sits in
   const chain: HTMLElement[] = []
   for (let g = el.closest<HTMLElement>('[data-group]'); g && !isRoot(design, g); g = g.parentElement?.closest<HTMLElement>('[data-group]') || null) chain.unshift(g)
   for (const g of chain) if (!scope || !(g === scope || g.contains(scope))) return g

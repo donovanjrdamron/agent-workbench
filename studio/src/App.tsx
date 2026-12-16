@@ -25,6 +25,7 @@ function Desk() {
   const toastMsg = useStore((s) => s.toast)
   const toastAction = useStore((s) => s.toastAction)
   const asking = useStore((s) => s.ask)
+  const using = useStore((s) => s.using)
   const [fitted, setFitted] = useState('')
   const [ready, setReady] = useState(false)
   const known = useRef<{ board: string; ids: Set<string> } | null>(null)
@@ -46,7 +47,10 @@ function Desk() {
     return () => window.removeEventListener('keydown', key)
   }, [])
   // the browser tab names the board, so several Studio tabs can be told apart
-  useEffect(() => { document.title = board ? `${board} · Studio` : 'Studio' }, [board])
+  useEffect(() => {
+    const b = boards.find((x) => x.name === board)
+    document.title = board ? `${b?.title || board} · ${b?.studio ? `${b.studio} ` : ''}Studio` : 'Studio'
+  }, [board, boards])
 
   useEffect(() => {
     (async () => {
@@ -73,7 +77,7 @@ function Desk() {
       if (sec) zoomToBox(sec); else fitAll()
     })
   }, [board, count, fitted])
-  // Once real sizes are known, untangle frames that ended up on top of each other. Never ones he arranged himself:
+  // Once real sizes are known, untangle frames that ended up on top of each other. Never ones the user arranged himself:
   // a board is only tidied as a whole while every frame still sits where the server first put it; after that, only
   // a design that has just arrived on top of another one is moved (below the rest).
   useEffect(() => {
@@ -103,6 +107,12 @@ function Desk() {
         {board && <ArchiveDrawer />}
         {board && <WhatsNewModal />}
         <UpdateBanner />
+        {using && (
+          <div className="using-bar">
+            <span className="dot" />Using the page<span className="hint">Drag the board or hold Space to move around · pinch to zoom</span>
+            <button onPointerDown={(e) => e.stopPropagation()} onClick={() => set({ using: null, space: false })}>Done <kbd>Esc</kbd></button>
+          </div>
+        )}
         <AiDialog />
         <GradePanel />
         <ContextMenu />

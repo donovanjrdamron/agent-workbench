@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Item } from '../../shared/types'
 import { designAt } from '../dom'
 import { addBoardComment } from '../commands'
-import { addNext, addNote, boxFor, commitMove, dragGroup, dropIntoDesign, openFile, selectItems, SHEET, startEdit } from '../items'
+import { addNext, addNote, boxFor, commitMove, dragGroup, dropIntoDesign, openFile, openTimeline, selectItems, SHEET, startEdit } from '../items'
 import { archiveSection, itemOp } from '../net'
 import { AiButtons } from '../panels/AiDialog'
 import { useAi } from '../ai'
@@ -180,6 +180,7 @@ function ItemView({ it, on, edit, seed, board, z }: { it: Item; on: boolean; edi
     e.stopPropagation()
     if (it.kind === 'box' || it.kind === 'text') startEdit(it.id)
     else if (it.kind === 'link' && it.url) window.open(it.url, '_blank', 'noopener')
+    else if (it.kind === 'video' && it.src) { e.preventDefault(); openTimeline(it.id) }
     else if (it.kind === 'image') startCrop({ kind: 'item', id: it.id })
     else if (it.kind === 'file' && it.src) openFile(it.src)
   }
@@ -200,6 +201,7 @@ function ItemView({ it, on, edit, seed, board, z }: { it: Item; on: boolean; edi
       {it.kind === 'image' && (far ? null : <img src={small ? `/api/small?board=${encodeURIComponent(board)}&src=${encodeURIComponent(it.src || '')}&w=${small}` : media} draggable={false} alt="" decoding="async" />)}
       {it.kind === 'video' && <>
         <div className="it-grab" style={{ fontSize: 12 / z, height: 26 / z, top: -28 / z }}>▶ {it.text || 'video'}</div>
+        {on && it.w * z >= 140 && <button className="it-timeline" style={{position:'absolute',top:8/z,right:8/z,fontSize:12/z,padding:`${6/z}px ${10/z}px`,background:'#10151aea',border:'1px solid #74decb',color:'#87efdc',borderRadius:6/z,zIndex:2,whiteSpace:'nowrap',cursor:'pointer'}} onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();openTimeline(it.id)}}>Edit timeline</button>}
         {far ? null : <video src={media} controls={on} preload="metadata" playsInline />}
       </>}
       {it.kind === 'file' && <FileCard it={it} board={board} />}

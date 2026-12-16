@@ -1,7 +1,8 @@
-// The board switcher: boards kept for good (pinned) on top, then every board in one list you can search, an X on each row that puts it away (no need to
-// open it first), the closed ones underneath, and a preview of what is on a board when you hover it.
+// The board switcher, two panes: the Studios on the left (Pinned, Work, Personal...; Closed at the bottom), that Studio's boards on the right, and a
+// preview of what is on a board when you hover it. Each row: rename (pencil, or double-click), move to another Studio (the arrow, or drag the row
+// onto a Studio), pin, close. Renaming changes only the name shown: cards, pins and agents keep using the board's real name.
 import { useEffect, useRef, useState } from 'react'
-import { closeBoard, connect, openBoard, refreshBoards } from '../net'
+import { closeBoard, connect, openBoard, refreshBoards, setBoard, shownName } from '../net'
 import { get, set, toast, useStore } from '../store'
 import { Icon } from '../ui'
 import { keptBoards, setKept } from '../workboard'
@@ -84,7 +85,7 @@ function PreviewCard({ name, top, left }: { name: string; top: number; left: num
   const headings = p ? p.items.filter((i) => i.kind === 'section' && i.text).map((i) => i.text).slice(0, 6) : []
   return (
     <div className="bp-card" style={{ top: Math.max(8, Math.min(top, window.innerHeight - 460)), left }}>
-      <div className="bp-name">{name}</div>
+      <div className="bp-name">{shownName(name)}</div>
       {p === undefined && <div className="bp-empty">Loading preview…</div>}
       {p === null && <div className="bp-empty">No preview for this board.</div>}
       {p && <>
@@ -108,11 +109,21 @@ export function BoardMenu() {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const [hover, setHover] = useState<{ name: string; top: number } | null>(null)
-  const [showClosed, setShowClosed] = useState(false)
   const [metas, setMetas] = useState<Record<string, string>>({})
   const [kept, setKeptList] = useState<string[]>([])
+  const [pane, setPane] = useState('') // which Studio the right side shows: a Studio name, PINNED or CLOSED
+  const [renaming, setRenaming] = useState<{ name: string; to: string } | null>(null)
+  const [moving, setMoving] = useState<string | null>(null) // the board whose "Move to" list is open
+  const [newStudio, setNewStudio] = useState('')
+  const [renamingStudio, setRenamingStudio] = useState<{ from: string; to: string } | null>(null)
+  const [dropOn, setDropOn] = useState('')
   const menu = useRef<HTMLDivElement>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const PINNED = '\u0000pinned', CLOSED = '\u0000closed'
+
+  type B = (typeof boards)[number]
+  const studioOf = (b: B) => b.studio || 'General'
+  const label = (b: B) => b.title || b.name
 
   useEffect(() => {
     if (!open) return
@@ -120,83 +131,146 @@ export function BoardMenu() {
     refreshBoards()
     keptBoards().then(setKeptList)
     for (const b of get().boards) previewOf(b.name).then((p) => setMetas((m) => ({ ...m, [b.name]: meta(p) })))
+    setPane('') // the current board's Studio
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
     window.addEventListener('keydown', esc, true)
     return () => window.removeEventListener('keydown', esc, true)
   }, [open])
-  useEffect(() => { if (!open) { setQ(''); setHover(null) } }, [open])
+  useEffect(() => { if (!open) { setQ(''); setHover(null); setRenaming(null); setMoving(null); setRenamingStudio(null) } }, [open])
 
-  const match = (n: string) => !q.trim() || q.toLowerCase().split(/\s+/).every((w) => n.toLowerCase().includes(w))
-  const pinned = kept.map((k) => boards.find((b) => b.name === k)).filter((b): b is NonNullable<typeof b> => !!b && match(b.name))
-  const live = boards.filter((b) => !b.closed && !kept.includes(b.name) && match(b.name)).reverse() // newest first
-  const shut = boards.filter((b) => b.closed && b.name !== board && !kept.includes(b.name) && match(b.name)).reverse()
+  const match = (b: B) => { const hay = `${label(b)} ${b.name} ${studioOf(b)}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w)) }
+  const searching = !!q.trim()
+  const live = boards.filter((b) => !b.closed).reverse() // newest first
+  const shut = boards.filter((b) => b.closed && b.name !== board).reverse()
+  const pinned = kept.map((k) => boards.find((b) => b.name === k)).filter((b): b is B => !!b)
+  const studios = [...new Set(boards.map(studioOf))].sort((a, b) => (a === 'General' ? 1 : b === 'General' ? -1 : a.localeCompare(b)))
+  const inStudio = (st: string) => [...pinned.filter((b) => !b.closed && studioOf(b) === st), ...live.filter((b) => studioOf(b) === st && !kept.includes(b.name))] // its pinned ones first
+  const curB = boards.find((b) => b.name === board)
+  const shownPane = pane || (curB ? (curB.closed ? CLOSED : studioOf(curB)) : studios[0] || '')
+  const right: B[] = searching ? [...pinned, ...live.filter((b) => !kept.includes(b.name)), ...shut].filter(match)
+    : shownPane === PINNED ? pinned : shownPane === CLOSED ? shut : inStudio(shownPane)
+
   const pin = async (name: string, keep: boolean) => {
     setKeptList((k) => (keep ? [...k.filter((x) => x !== name), name] : k.filter((x) => x !== name)))
-    try { setKeptList(await setKept(name, keep)); toast(keep ? `Pinned "${name}". It stays at the top, and new agents can reuse it.` : `Unpinned "${name}".`) } catch { toast('The work board is not answering, so the pin was not saved.'); keptBoards().then(setKeptList) }
+    try { setKeptList(await setKept(name, keep)); toast(keep ? 'Pinned. It stays under Pinned, and new agents can reuse it.' : 'Unpinned.') } catch { toast('The work board is not answering, so the pin was not saved.'); keptBoards().then(setKeptList) }
   }
-
-  const choose = (name: string, closed?: boolean) => {
-    setOpen(false)
-    if (name === board) return
-    if (closed) openBoard(name)
-    else connect(name)
-  }
+  const choose = (b: B) => { setOpen(false); if (b.name === board) return; if (b.closed) openBoard(b.name); else connect(b.name) }
   const shutOne = async (name: string) => {
-    // the list changes at once; the server catches up (and a tab showing that board moves to another one)
     set({ boards: get().boards.map((b) => (b.name === name ? { ...b, closed: true } : b)) })
     cache.delete(name)
     const r = await closeBoard(name)
     if (!r.ok) { toast(r.error || 'Could not close the board'); refreshBoards(); return }
-    if (name !== get().board) toast(`Closed "${name}". It is under Closed boards, one click reopens it.`)
+    if (name !== get().board) toast('Closed. It is under Closed, one click reopens it.')
+  }
+  const saveRename = async () => {
+    const r = renaming; setRenaming(null)
+    const b = boards.find((x) => x.name === r?.name); const to = r?.to.replace(/\s+/g, ' ').trim()
+    if (!b || !to || to === label(b)) return
+    const res = await setBoard(b.name, { title: to })
+    if (!res.ok) toast(res.error!)
+  }
+  const moveTo = async (name: string, studio: string) => {
+    setMoving(null); setNewStudio('')
+    const st = studio.replace(/\s+/g, ' ').trim().replace(/\s+studio$/i, '')
+    const b = boards.find((x) => x.name === name); if (!b || !st || studioOf(b) === st) return
+    const r = await setBoard(name, { studio: st })
+    toast(r.ok ? `Moved "${label(b)}" to ${st} Studio.` : r.error!)
+  }
+  const renameStudio = async () => {
+    const rs = renamingStudio; setRenamingStudio(null)
+    const to = rs?.to.replace(/\s+/g, ' ').trim().replace(/\s+studio$/i, '')
+    if (!rs || !to || to === rs.from) return
+    for (const b of get().boards.filter((x) => studioOf(x) === rs.from)) await setBoard(b.name, { studio: to })
+    setPane(to)
+    toast(`Renamed to ${to} Studio.`)
   }
   const onRow = (name: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (renaming || moving) return
     const top = e.currentTarget.getBoundingClientRect().top
     if (hoverTimer.current) clearTimeout(hoverTimer.current)
-    hoverTimer.current = setTimeout(() => setHover({ name, top }), hover ? 60 : 220)
+    hoverTimer.current = setTimeout(() => setHover({ name, top }), hover ? 60 : 250)
   }
-  const left = (menu.current?.getBoundingClientRect().right || 360) + 8
+  const left = (menu.current?.getBoundingClientRect().right || 640) + 8
+  const drop = (st: string) => ({
+    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('text/studio-board')) { e.preventDefault(); setDropOn(st) } },
+    onDragLeave: () => setDropOn(''),
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); setDropOn(''); moveTo(e.dataTransfer.getData('text/studio-board'), st) },
+  })
 
   // (a plain function, not a component: a row must not be remounted under the pointer each time the preview changes)
-  const row = (name: string, closed?: boolean) => (
-    <div key={name} className={`bm-row${name === board ? ' current' : ''}${closed ? ' closed' : ''}${hover?.name === name ? ' hot' : ''}`} onPointerEnter={onRow(name)} onClick={() => choose(name, closed)}>
-      <div className="bm-text">
-        <div className="bm-name">{name}</div>
-        <div className="bm-meta">{name === board ? 'Open now' : closed ? 'Closed · click to reopen' : metas[name] || ' '}</div>
+  const row = (b: B) => {
+    const name = b.name, isKept = kept.includes(name)
+    if (renaming?.name === name) return (
+      <div key={name} className="bm-row editing">
+        <input className="bm-rename" autoFocus value={renaming.to} onChange={(e) => setRenaming({ name, to: e.target.value })} onFocus={(e) => e.currentTarget.select()}
+          onBlur={saveRename} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') setRenaming(null) }} />
       </div>
-      <button className={`bm-pin${kept.includes(name) ? ' on' : ''}`} title={kept.includes(name) ? 'Unpin' : 'Pin: keep this board at the top for good (ad creatives, a library...). New agents are told to reuse pinned boards.'}
-        onClick={(e) => { e.stopPropagation(); pin(name, !kept.includes(name)) }}>
-        <svg viewBox="0 0 16 16" width="13" height="13" fill={kept.includes(name) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M9.8 1.8 14.2 6.2 12.6 6.9 10 9.5 10.3 12.4 9 13.7 6.6 11.3 3 14.9 1.1 13 4.7 9.4 2.3 7 3.6 5.7 6.5 6 9.1 3.4z" /></svg>
-      </button>
-      {!closed && !kept.includes(name) && (
-        <button className="bm-x" title="Close this board. Nothing is deleted: it moves to Closed boards and reopens with one click."
-          onClick={(e) => { e.stopPropagation(); shutOne(name) }}><Icon name="x" size={13} /></button>
-      )}
-    </div>
+    )
+    return (
+      <div key={name} className={`bm-row${name === board ? ' current' : ''}${b.closed ? ' closed' : ''}${hover?.name === name ? ' hot' : ''}${moving === name ? ' moving' : ''}`}
+        onPointerEnter={onRow(name)} onClick={() => choose(b)} draggable onDragStart={(e) => { e.dataTransfer.setData('text/studio-board', name); setHover(null) }}
+        onDoubleClick={(e) => { e.stopPropagation(); setRenaming({ name, to: label(b) }) }}>
+        <div className="bm-text">
+          <div className="bm-name">{label(b)}</div>
+          <div className="bm-meta">{[searching && studioOf(b) + ' Studio', name === board ? 'Open now' : b.closed ? 'Closed · click to reopen' : metas[name]].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div className="bm-acts">
+          <button title="Rename" onClick={(e) => { e.stopPropagation(); setHover(null); setRenaming({ name, to: label(b) }) }}>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M10.5 2.5 13.5 5.5 5.5 13.5 2.2 13.8 2.5 10.5z" /></svg>
+          </button>
+          <button title="Move to another Studio (or drag the board onto one on the left)" onClick={(e) => { e.stopPropagation(); setHover(null); setMoving(moving === name ? null : name) }}>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M1.8 4.2v8h12.4V5.6H8L6.6 4.2zM7 9h4.5M9.6 7.2 11.4 9 9.6 10.8" /></svg>
+          </button>
+          <button className={isKept ? 'on' : ''} title={isKept ? 'Unpin' : 'Pin: keep it under Pinned for good. New agents are told to reuse pinned boards.'} onClick={(e) => { e.stopPropagation(); pin(name, !isKept) }}>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill={isKept ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M9.8 1.8 14.2 6.2 12.6 6.9 10 9.5 10.3 12.4 9 13.7 6.6 11.3 3 14.9 1.1 13 4.7 9.4 2.3 7 3.6 5.7 6.5 6 9.1 3.4z" /></svg>
+          </button>
+          {!b.closed && !isKept && <button title="Close. Nothing is deleted: it moves to Closed and reopens with one click." onClick={(e) => { e.stopPropagation(); shutOne(name) }}><Icon name="x" size={13} /></button>}
+        </div>
+        {moving === name && (
+          <div className="bm-moveto" onClick={(e) => e.stopPropagation()}>
+            <div className="bm-moveto-head">Move to</div>
+            {studios.filter((st) => st !== studioOf(b)).map((st) => <button key={st} onClick={() => moveTo(name, st)}>{st} Studio</button>)}
+            <input placeholder="New Studio…" value={newStudio} onChange={(e) => setNewStudio(e.target.value)}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') moveTo(name, newStudio); if (e.key === 'Escape') setMoving(null) }} />
+          </div>
+        )}
+      </div>
+    )
+  }
+  const nav = (key: string, text: string, n: number, st?: string) => renamingStudio && st === renamingStudio.from ? (
+    <input key={key} className="bm-nav-edit" autoFocus value={renamingStudio.to} onChange={(e) => setRenamingStudio({ from: st, to: e.target.value })} onFocus={(e) => e.currentTarget.select()}
+      onBlur={renameStudio} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') renameStudio(); if (e.key === 'Escape') setRenamingStudio(null) }} />
+  ) : (
+    <button key={key} className={`bm-nav${!searching && shownPane === key ? ' on' : ''}${dropOn === key ? ' drop' : ''}`} onClick={() => { setQ(''); setPane(key) }}
+      {...(st ? drop(st) : {})} onDoubleClick={st ? () => setRenamingStudio({ from: st, to: st }) : undefined} title={st ? 'Double-click to rename. Drop a board here to move it in.' : undefined}>
+      <span>{text}</span><span className="n">{n}</span>
+    </button>
   )
+  const paneTitle = searching ? `Results for "${q.trim()}"` : shownPane === PINNED ? 'Pinned' : shownPane === CLOSED ? 'Closed boards' : `${shownPane} Studio`
 
   return (
     <>
-      <button className="board-btn" title="Switch, find or close boards" onClick={() => setOpen(!open)}>
-        <span className="board-btn-name">{board || 'Choose a board'}</span>
+      <button className="board-btn" title="Switch, find, rename or close boards" onClick={() => setOpen(!open)}>
+        <span className="board-btn-name">{board ? shownName(board) : 'Choose a board'}</span>
         <span className={`board-btn-caret${open ? ' up' : ''}`}><Icon name="chevron" size={11} /></span>
       </button>
       {open && <>
         <div className="bm-scrim" onPointerDown={() => setOpen(false)} />
-        <div className="board-menu" ref={menu} onPointerLeave={() => { if (hoverTimer.current) clearTimeout(hoverTimer.current) }}>
+        <div className="board-menu two" ref={menu} onPointerLeave={() => { if (hoverTimer.current) clearTimeout(hoverTimer.current) }}>
           <input className="bm-search" autoFocus placeholder={`Find a board (${boards.length})`} value={q} onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { const first = pinned[0] || live[0] || shut[0]; if (first) choose(first.name, first.closed) } }} />
-          <div className="bm-list">
-            {pinned.length > 0 && <div className="bm-head">Pinned <span>{pinned.length}</span></div>}
-            {pinned.map((b) => row(b.name, b.closed))}
-            {live.length > 0 && <div className="bm-head">Open boards <span>{live.length}</span></div>}
-            {live.map((b) => row(b.name))}
-            {shut.length > 0 && (
-              <div className="bm-head toggle" onClick={() => setShowClosed(!showClosed)}>
-                <span className={`twist${showClosed || q ? ' open' : ''}`}><Icon name="chevron" size={10} /></span>Closed boards <span>{shut.length}</span>
-              </div>
-            )}
-            {(showClosed || q.trim()) && shut.map((b) => row(b.name, true))}
-            {!pinned.length && !live.length && !shut.length && <div className="bm-none">No board matches "{q}".</div>}
+            onKeyDown={(e) => { if (e.key === 'Enter' && right[0]) choose(right[0]) }} />
+          <div className="bm-panes">
+            <div className="bm-side">
+              {pinned.length > 0 && nav(PINNED, 'Pinned', pinned.length)}
+              <div className="bm-side-head">Studios</div>
+              {studios.map((st) => nav(st, st, inStudio(st).length, st))}
+              {shut.length > 0 && <><div className="bm-side-gap" />{nav(CLOSED, 'Closed', shut.length)}</>}
+            </div>
+            <div className="bm-main" onScroll={() => setHover(null)}>
+              <div className="bm-main-head">{paneTitle}<span>{right.length}</span></div>
+              {right.map(row)}
+              {!right.length && <div className="bm-none">{searching ? `No board matches "${q}".` : 'No boards here yet. Drag one in from another Studio.'}</div>}
+            </div>
           </div>
         </div>
         {hover && <PreviewCard name={hover.name} top={hover.top - 10} left={left} />}

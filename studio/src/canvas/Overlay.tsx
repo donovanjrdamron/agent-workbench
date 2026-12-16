@@ -24,7 +24,7 @@ export function shortName(id: string): string {
   return id.replace(/\.html$/i, '').split('/').slice(-2).join('/')
 }
 
-/** What a design is called on the board: the name he gave it, else its file name. */
+/** What a design is called on the board: the name the user gave it, else its file name. */
 export const nameOf = (d: Design | undefined, id: string) => d?.title || shortName(id)
 
 /** Approve / Deny on a question the agent pinned. Picking again changes the answer; it goes to the agent with the comments. */

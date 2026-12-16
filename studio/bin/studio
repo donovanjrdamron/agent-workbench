@@ -38,6 +38,9 @@ The user tweaks elements by hand; the user's tweaks are written into your file a
 
 
 Before you edit a design the user has touched:
+  studio timeline <board> [video-id]         list board videos or read an editable timeline (source frames, end exclusive)
+  studio timeline <board> <video-id> --apply project.json
+                                             save an agent edit using the revision and key from the last read
   studio changes <board> [design]            what the user changed since your last write, element by element
   studio diff <board> [design]               the same as a diff of your file
   studio comments <board> [design] [--all]   notes the user pinned on the canvas, with the element under each
@@ -131,7 +134,7 @@ async function main() {
     case 'boards': {
       const r = await call('GET', '/api/boards')
       if (!r.boards.length) return console.log('No boards yet. Add one: studio board add <name> <folder>')
-      for (const b of r.boards) console.log(`${b.name}${b.closed ? '  (closed)' : ''}${b.loaded ? `  (in memory${b.viewers ? `, showing in ${b.viewers} editor tab${b.viewers > 1 ? 's' : ''}` : ''})` : ''}${b.exists ? '' : '  (folder missing)'}\n    ${b.root}`)
+      for (const b of r.boards) console.log(`${b.name}${b.title ? `  (shown as "${b.title}")` : ''}  [${b.studio} Studio]${b.closed ? '  (closed)' : ''}${b.loaded ? `  (in memory${b.viewers ? `, showing in ${b.viewers} editor tab${b.viewers > 1 ? 's' : ''}` : ''})` : ''}${b.exists ? '' : '  (folder missing)'}\n    ${b.root}`)
       return
     }
     case 'board': {
@@ -164,6 +167,25 @@ async function main() {
     case 'archive': { const r = await call('POST', '/api/archive', { board: need(board, 'board'), name: need(pos[1], 'section name'), by: 'agent' }); return console.log(`archived "${r.archived.name}": ${r.archived.designs} designs, ${r.archived.items} board objects. Files untouched. Undo: studio unarchive "${board}" "${r.archived.name}"`) }
     case 'unarchive': { const r = await call('POST', '/api/unarchive', { board: need(board, 'board'), name: need(pos[1], 'section name'), by: 'agent' }); return console.log(`put back "${r.restored}"`) }
     case 'tree': return process.stdout.write(await call('GET', `/api/tree?${q({ board: need(board, 'board'), design: need(pos[1], 'design') })}`))
+    case 'timeline': {
+      const item = pos[1]
+      const params = q({ board: need(board, 'board'), item })
+      if (!item) {
+        const { items } = await call('GET', '/api/items?' + params)
+        for (const v of items.filter(i => i.kind === 'video')) console.log(v.id + '  ' + v.src + '  ' + BASE + '/?' + q({ board, timeline: v.id }))
+        return
+      }
+      const url = '/api/timeline?' + params
+      if (flags.apply) {
+        const { project: p } = JSON.parse(fs.readFileSync(flags.apply, 'utf8'))
+        if (!p || p.id !== item || !p.key || !Number.isInteger(p.revision)) throw Error('Use the full JSON returned by studio timeline for this video.')
+        const updated = await call('POST', url + '&action=save&key=' + encodeURIComponent(p.key), { by: 'agent', revision: p.revision, clips: p.clips, layers: p.layers })
+        console.log('Saved revision ' + updated.revision)
+        return
+      }
+      console.log(JSON.stringify(await call('GET', url), null, 2))
+      return
+    }
     case 'changes': {
       const by = flags.all ? '' : flags.by || 'user'
       const r = await call('GET', `/api/changes?${q({ board: need(board, 'board'), design: pos[1], by, since: flags.all ? '' : flags.since || 'last-agent' })}`)

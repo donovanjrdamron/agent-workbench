@@ -787,7 +787,7 @@ export function startEditing(design: string, el: HTMLElement, at?: { x: number; 
     // Line by line: a "\n" in insertText makes Chrome wrap the following lines in <div>, and the block stops being plain copy.
     text.split('\n').forEach((line, i) => { if (i) doc.execCommand('insertLineBreak'); if (line) doc.execCommand('insertText', false, line) })
   }
-  // Switching to another app blurs the copy too, but that is not "done": he is fetching words to paste. Focus comes back with the window.
+  // Switching to another app blurs the copy too, but that is not "done": the user is fetching words to paste. Focus comes back with the window.
   const blur = () => setTimeout(() => { if (document.hasFocus() && editState?.el === el && Date.now() - panelPress > 600) finishEditing() }, 0)
   // Leaving has to work even when the copy has lost focus (after a press on the panel): the iframe takes the pointer
   // while editing, so the canvas never sees a click on another piece, and Escape goes to the iframe's body.

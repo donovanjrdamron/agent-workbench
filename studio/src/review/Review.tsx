@@ -72,7 +72,7 @@ function goBack() {
   const b = back
   back = null
   const v = get().view
-  // only if he has not moved the board himself since
+  // only if the user has not moved the board himself since
   if (b && Math.abs(v.x - b.to.x) < 2 && Math.abs(v.y - b.to.y) < 2 && Math.abs(v.z - b.to.z) < 0.001) animateView(b.from, 220)
 }
 

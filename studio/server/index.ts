@@ -1,6 +1,7 @@
 // Studio server. A board is a folder of HTML designs. The HTML files are the truth:
 // the editor shows them live, writes small edits back into them, and logs who changed what.
 import http from 'node:http'
+import { timeline } from './timeline'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -36,7 +37,8 @@ const tilde = (p: string) => path.resolve(p.replace(/^~(?=\/|$)/, HOME))
 
 // ---------- registry ----------
 /** `closed`: put away. Still listed, never loaded or scanned until something asks for it by name. */
-interface Reg { name: string; root: string; closed?: boolean; permanent?: boolean } // permanent: one board per brand and kind of work, a section per task
+interface Reg { name: string; root: string; closed?: boolean; permanent?: boolean; title?: string; studio?: string } // permanent: one board per brand and kind of work, a section per task
+// title: the name shown in Studio (renaming never changes `name`, which cards, pins and agents use). studio: the group it is listed under.
 const regPath = path.join(ROOT, 'boards.json')
 const readReg = (): Reg[] => (fs.existsSync(regPath) ? JSON.parse(fs.readFileSync(regPath, 'utf8')) : [])
 const writeReg = (r: Reg[]) => fs.writeFileSync(regPath, JSON.stringify(r, null, 1))
@@ -44,6 +46,10 @@ const writeReg = (r: Reg[]) => fs.writeFileSync(regPath, JSON.stringify(r, null,
 const aliasPath = path.join(ROOT, 'aliases.json')
 const aliases = (): Record<string, { board: string; folder: string }> => { try { return JSON.parse(fs.readFileSync(aliasPath, 'utf8')) } catch { return {} } }
 const aliasOf = (name: string) => { const a = aliases()[name]; return a && !readReg().some((r) => r.name === name) ? a : null }
+/** The Studio a board is listed under: the one it was put in, else the brand folder it lives in (~/Studio/<X>/..., Dropbox/<X>/...). */
+const studioOf = (r: Reg) => r.studio || r.root.match(/\/(?:Studio|Dropbox)\/([^/]+)\//)?.[1] || 'General'
+/** A board asked for by the name shown in Studio finds its real name. */
+const byTitle = (name: string) => { const reg = readReg(); return reg.some((r) => r.name === name) ? null : reg.find((r) => r.title === name)?.name || null }
 const safeName = (n: string) => /^[\w .()&,-]{1,80}$/.test(n) && !n.startsWith('.')
 
 interface Layout { x: number; y: number; w: number; h: number; width?: number; title?: string }
@@ -324,7 +330,7 @@ async function scanOnce(rt: Rt, first: boolean, force?: Set<string>) {
 
 const loading = new Map<string, Promise<Rt>>()
 function load(name: string): Promise<Rt> {
-  name = aliasOf(name)?.board || name
+  name = aliasOf(name)?.board || byTitle(name) || name
   const hit = boards.get(name)
   if (hit) { hit.used = Date.now(); return Promise.resolve(hit) }
   let p = loading.get(name)
@@ -775,7 +781,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     if (r.ok) { console.log('updated from GitHub: restarting'); update.restart(path.join(os.tmpdir(), 'studio.log'), shutdown) }
     return true
   }
-  if (p === '/api/boards' && !post) return json(res, { aliases: Object.fromEntries(Object.entries(aliases()).map(([k, v]) => [k, v.board])), boards: readReg().map((r) => ({ ...r, exists: fs.existsSync(r.root), loaded: boards.has(r.name), viewers: boards.get(r.name)?.clients.size || 0, empty: emptyBoard(r) })) }), true
+  if (p === '/api/boards' && !post) return json(res, { aliases: Object.fromEntries(Object.entries(aliases()).map(([k, v]) => [k, v.board])), boards: readReg().map((r) => ({ ...r, studio: studioOf(r), exists: fs.existsSync(r.root), loaded: boards.has(r.name), viewers: boards.get(r.name)?.clients.size || 0, empty: emptyBoard(r) })) }), true
   if (p === '/api/boards' && post) {
     const b = await bodyJson(req)
     const reg = readReg()
@@ -783,6 +789,20 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       // starred on the work board: a permanent board (one per brand and kind of work, a section per task folder)
       if (!reg.some((r) => r.name === b.permanent)) throw new HttpError(404, `no such board: ${b.permanent}`)
       writeReg(reg.map((r) => (r.name !== b.permanent ? r : b.on ? { ...r, permanent: true } : (({ permanent: _p, ...rest }) => rest)(r))))
+      return json(res, { ok: true }), true
+    }
+    if (typeof b.set === 'string') {
+      // rename (title) and/or move to another Studio (studio). An empty title goes back to the real name.
+      if (!reg.some((r) => r.name === b.set)) throw new HttpError(404, `no such board: ${b.set}`)
+      const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+      if (b.title !== undefined && clean(b.title) && reg.some((r) => r.name !== b.set && (r.title || r.name) === clean(b.title))) throw new HttpError(409, `another board is already called "${clean(b.title)}"`)
+      writeReg(reg.map((r) => {
+        if (r.name !== b.set) return r
+        const n: Reg = { ...r }
+        if (b.title !== undefined) { const t = clean(b.title); if (t && t !== r.name) n.title = t; else delete n.title }
+        if (b.studio !== undefined) { const st = clean(b.studio); if (st) n.studio = st; else delete n.studio }
+        return n
+      }))
       return json(res, { ok: true }), true
     }
     if (b.close || b.open) {
@@ -1029,6 +1049,42 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=31536000, immutable' })
     fs.createReadStream(f).pipe(res)
     return true
+  }
+  if (p === '/api/timeline') {
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.localAddress || '')) throw new HttpError(403, 'Local editor only')
+    const item = rt.state.items?.find(i=>i.id===q.get('item') && i.kind==='video')
+    if(!item?.src) throw new HttpError(404,'Board video missing')
+    const tl=timeline(rt.root,rt.dir,item.id,item.src)
+    const action=q.get('action')
+    if(!post&&!action) return json(res,await tl.prepare()),true
+    if(q.get('key')!==tl.key)throw new HttpError(409,'The board source changed. Reopen the editor.')
+    if(post&&action==='save'){
+      const updated=tl.save(b.revision,b.clips,b.by,b.layers)
+      if(!updated)throw new HttpError(409,'A newer edit was saved elsewhere. Reload to see it.')
+      return json(res,updated),true
+    }
+    if(post&&action==='export'){
+      const f=await tl.render(b.revision)
+      if(!f)throw new HttpError(409,'This edit changed. Reload before exporting.')
+      res.setHeader('Content-Disposition','attachment; filename="Studio-cut-'+b.revision+'.mp4"')
+      serveMedia(res,f,'video/mp4')
+      return true
+    }
+    if(!post&&action==='asset'){
+      const name=q.get('name')||''
+      if(!/^[a-zA-Z0-9_-]+\.(webp|ttf|otf)$/.test(name))throw new HttpError(400,'Invalid asset')
+      const f=path.join(tl.folder,'art',name)
+      if(!fs.existsSync(f))throw new HttpError(404,'Missing layer asset')
+      res.setHeader('Content-Type',name.endsWith('.webp')?'image/webp':'application/octet-stream')
+      res.setHeader('Cache-Control','private, max-age=3600')
+      res.end(fs.readFileSync(f));return true
+    }
+    if(!post&&action==='revision')return json(res,tl.load()),true
+    if(!post&&action&&['preview.mp4','clean-preview.mp4','audio.wav','strip.jpg'].includes(action)){
+      serveMedia(res,path.join(tl.folder,action),action.endsWith('.mp4')?'video/mp4':action==='audio.wav'?'audio/wav':'image/jpeg')
+      return true
+    }
+    throw new HttpError(400,'Invalid timeline operation')
   }
   if (p === '/api/items' && !post) return json(res, { items: rt.state.items || [] }), true
   if (p === '/api/items' && post) {
@@ -1412,6 +1468,9 @@ async function serveBoardFile(res: http.ServerResponse, url: URL) {
     res.end(annotate(src))
     return
   }
+  serveMedia(res,abs,type)
+}
+function serveMedia(res:http.ServerResponse,abs:string,type:string) {
   const range = type.startsWith('video/') ? /bytes=(\d*)-(\d*)/.exec(String(rangeOf(res) || '')) : null
   if (range) { // videos seek with byte ranges
     const size = fs.statSync(abs).size

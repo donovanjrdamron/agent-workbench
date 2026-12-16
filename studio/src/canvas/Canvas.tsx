@@ -72,10 +72,22 @@ function holdFlow(el: HTMLElement, f: Flow): Record<string, string | null> {
   for (const [k, v] of Object.entries(out)) if (v) el.style.setProperty(k, v)
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v))
 }
+/** A stand-in for a piece left in its place during a ⌥-drag. Not a real piece: no sid, so nothing finds or saves it. */
+function ghostOf(m: Mover): HTMLElement {
+  const g = m.el.cloneNode(true) as HTMLElement
+  for (const x of [g, ...g.querySelectorAll<HTMLElement>('[data-sid]')]) x.removeAttribute('data-sid')
+  for (const [k, v] of Object.entries(moveProps(m, 0, 0))) { if (v === null) g.style.removeProperty(k); else g.style.setProperty(k, v) }
+  g.setAttribute('data-ghost', '')
+  g.style.pointerEvents = 'none'
+  m.el.parentNode?.insertBefore(g, m.el)
+  return g
+}
+function dropGhosts(d: { ghosts?: HTMLElement[] }) { for (const g of d.ghosts || []) g.remove(); d.ghosts = undefined }
+
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number }
   // through: the press landed on a selection it does not replace (inside a selected group, on a transparent spot of a selected cut-out). A drag moves that selection; a plain click selects `through` instead.
-  | { kind: 'move'; design: string; p0: Pt; sx: number; sy: number; els: HTMLElement[]; movers: Mover[] | null; box0: Box; targets: Box[]; clicked: number; was: boolean; shift: boolean; through?: number[] }
+  | { kind: 'move'; design: string; p0: Pt; sx: number; sy: number; els: HTMLElement[]; movers: Mover[] | null; box0: Box; targets: Box[]; clicked: number; was: boolean; shift: boolean; through?: number[]; ghosts?: HTMLElement[] }
   | { kind: 'frame'; design: string; p0: Pt; x0: number; y0: number; moved: boolean; group?: { id: string; x0: number; y0: number }[] }
   | { kind: 'marquee'; design: string | null; p0: Pt; keep?: string[]; keepSids?: number[]; shift?: boolean }
   | { kind: 'resize'; design: string; handle: string; p0: Pt; el: HTMLElement; m: Mover; bw: number; bh: number; img: boolean; box0: Box; init: Record<string, string>; last: Record<string, string | null>; scale?: ScalePart[] | null; k?: number; flow?: Flow | null }
@@ -116,6 +128,7 @@ const DesignFrame = memo(function DesignFrame({ id, live }: { id: string; live: 
   const rev = useStore((s) => s.loaded[id])
   const editing = useStore((s) => s.editing?.design === id)
   const using = useStore((s) => s.using === id)
+  const panning = useStore((s) => s.space && s.using === id) // Space held over a page in use: the board takes the pointer to move around
   const ref = useRef<HTMLIFrameElement>(null)
   const [box, setBox] = useState<{ iw: number; ih: number; ox: number; oy: number } | null>(null)
 
@@ -199,14 +212,45 @@ const DesignFrame = memo(function DesignFrame({ id, live }: { id: string; live: 
   useEffect(() => () => { frames.delete(id) }, [id])
   useEffect(() => { if (!live) { frames.delete(id); setBox(null) } }, [live, id])
 
-  // in use as a web page: Esc inside it stops (the keyboard is in the page, so the board never sees the key)
+  // in use as a web page: the keyboard and the wheel are in the page, so the board never sees them. Esc stops; Space (outside a text box)
+  // held down lets a drag move the board; pinch or ⌘ + scroll zooms the board; a scroll the page has no room for moves the board.
   useEffect(() => {
-    if (!using) return
-    const doc = ref.current?.contentDocument
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') set({ using: null }) }
-    doc?.addEventListener('keydown', key)
-    ref.current?.focus()
-    return () => doc?.removeEventListener('keydown', key)
+    const iframe = ref.current
+    if (!using || !iframe) return
+    const typing = (t: EventTarget | null) => !!(t as Element)?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') set({ using: null })
+      else if (e.code === 'Space' && !typing(e.target)) { e.preventDefault(); if (!get().space) set({ space: true }) }
+    }
+    const up = (e: KeyboardEvent) => { if (e.code === 'Space') set({ space: false }) }
+    // can anything under the pointer still scroll that way?
+    const roomFor = (t: Element | null, dx: number, dy: number) => {
+      const win = iframe.contentWindow!
+      for (let el: Element | null = t; el; el = el.parentElement) {
+        const cs = win.getComputedStyle(el), root = el === el.ownerDocument.scrollingElement
+        const oy = root || /auto|scroll/.test(cs.overflowY), ox = root || /auto|scroll/.test(cs.overflowX)
+        if (oy && dy && el.scrollHeight > el.clientHeight + 1 && (dy > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0)) return true
+        if (ox && dx && el.scrollWidth > el.clientWidth + 1 && (dx > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0)) return true
+      }
+      return false
+    }
+    const wheel = (e: WheelEvent) => {
+      const zoom = e.ctrlKey || e.metaKey
+      if (!zoom && roomFor(e.target as Element, e.deltaX, e.deltaY)) return // the page scrolls itself
+      e.preventDefault()
+      const r = iframe.getBoundingClientRect(), k = r.width / (iframe.offsetWidth || 1)
+      iframe.dispatchEvent(new WheelEvent('wheel', { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, clientX: r.left + e.clientX * k, clientY: r.top + e.clientY * k, bubbles: true, cancelable: true }))
+    }
+    let doc: Document | null = null
+    const detach = () => { doc?.removeEventListener('keydown', key); doc?.removeEventListener('keyup', up); doc?.removeEventListener('wheel', wheel); doc = null }
+    const attach = () => { // (again after the page reloads: each load is a new document)
+      detach(); doc = iframe.contentDocument
+      doc?.addEventListener('keydown', key); doc?.addEventListener('keyup', up); doc?.addEventListener('wheel', wheel, { passive: false })
+    }
+    attach()
+    iframe.addEventListener('load', attach)
+    iframe.focus()
+    return () => { iframe.removeEventListener('load', attach); detach() }
   }, [using, rev])
 
   if (!d) return null
@@ -217,7 +261,7 @@ const DesignFrame = memo(function DesignFrame({ id, live }: { id: string; live: 
     <div className={`design${d.loose ? ' loose' : ''}`} style={{ left: d.x, top: d.y, width: d.w, height: d.h }}>
       {live
         ? <iframe ref={ref} src={src} onLoad={onLoad} title={id} tabIndex={-1}
-            style={{ left: -(box?.ox || 0), top: -(box?.oy || 0), width: box?.iw ?? d.width ?? Math.max(1080, d.w), height: box?.ih ?? Math.max(1920, d.h), pointerEvents: editing || using ? 'auto' : 'none' }} />
+            style={{ left: -(box?.ox || 0), top: -(box?.oy || 0), width: box?.iw ?? d.width ?? Math.max(1080, d.w), height: box?.ih ?? Math.max(1920, d.h), pointerEvents: editing || (using && !panning) ? 'auto' : 'none' }} />
         : <div className="placeholder">{d.loose ? '' : <>
             <span>{d.title || id.replace(/^ads\//, '').replace(/\/index(-9x16)?\.html$/, '$1')}</span>
             <img className="still" src={still} loading="lazy" decoding="async" alt="" draggable={false} onError={(e) => { e.currentTarget.style.display = 'none' }} />
@@ -291,7 +335,6 @@ export function Canvas() {
   }
 
   const onDown = (e: React.PointerEvent) => {
-    if (get().using) set({ using: null }) // a press outside the page in use: back to editing
     if (e.button === 2) return // right-click: the menu picks what is under the pointer (capturing it here would hide that)
     // Ending a text edit can add or remove tags, which renumbers every later element once the design reloads.
     const fin = get().editing ? finishEditing() : null
@@ -300,7 +343,8 @@ export function Canvas() {
     const t = e.target as HTMLElement
     ref.current!.setPointerCapture(e.pointerId)
     const p = toWorld(e)
-    if (e.button === 1 || s.tool === 'hand' || s.space) { drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: s.view.x, vy: s.view.y }; return }
+    // a page in use stays in use (Done or Esc stops it): meanwhile a drag anywhere else on the board moves around
+    if (e.button === 1 || s.tool === 'hand' || s.space || (s.using && e.button === 0)) { drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: s.view.x, vy: s.view.y }; return }
     if (e.button !== 0) return
 
     const fh = t.closest<HTMLElement>('[data-fhandle]')?.dataset.fhandle
@@ -371,7 +415,7 @@ export function Canvas() {
     if (s.tool === 'move' && s.sel.design && s.sel.sids.length && !designAt(p)) {
       const d0 = s.sel.design
       const cur = s.sel.sids.map((x) => elOf(d0, x)).filter(Boolean) as HTMLElement[]
-      const bs = cur.map((c) => rawBox(d0, c)) // (its whole box: the part outside the frame is what he grabs)
+      const bs = cur.map((c) => rawBox(d0, c)) // (its whole box: the part outside the frame is what the user grabs)
       if (bs.some((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h)) {
         drag.current = { kind: 'move', design: d0, p0: p, sx: e.clientX, sy: e.clientY, els: cur, movers: null, box0: union(bs), targets: snapTargets(d0, cur), clicked: -1, was: true, shift: e.shiftKey }
         return
@@ -402,7 +446,7 @@ export function Canvas() {
     const moveDrag = (els: HTMLElement[], clicked: number, was: boolean, through?: number[]): Drag => ({ kind: 'move', design, p0: p, sx: e.clientX, sy: e.clientY, els, movers: null, box0: union(els.map((x) => boxOf(design, x))), targets: snapTargets(design, els), clicked, was, shift: e.shiftKey, through })
     // As in Figma, a press on what is already selected moves it, also where a plain click would pick something else:
     // on a child of the selected group, or on a transparent spot of a selected cut-out. Not when another piece sits in
-    // front of the selection at that point: then he means that piece.
+    // front of the selection at that point: then the user means that piece.
     if (active && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !(el && s.sel.sids.includes(sidOf(el)))) {
       const cur = s.sel.sids.map((x) => elOf(design, x)).filter(Boolean) as HTMLElement[]
       const f = frames.get(design), dd = s.designs[design]
@@ -498,6 +542,10 @@ export function Canvas() {
       ;(d as { last?: Pt }).last = { x: dx, y: dy }
       // outside its own frame: it is on its way to another frame, or onto the bare board
       const src = s.designs[d.design]
+      // ⌥ held, as in Figma: a copy stays where the piece was, so you see both while you drag (not saved; gone on release)
+      const dup = e.altKey && !src.loose
+      if (dup && !d.ghosts) d.ghosts = d.movers.filter((m) => !d.movers!.some((o) => o !== m && o.el.contains(m.el))).map((m) => ghostOf(m))
+      if (!dup && d.ghosts) dropGhosts(d)
       const inside = p.x >= src.x && p.x <= src.x + src.w && p.y >= src.y && p.y <= src.y + src.h
       const to = frameAt(p)
       const drop = to && to !== d.design ? { to } : !inside && !src.loose ? { to: null } : null
@@ -552,7 +600,7 @@ export function Canvas() {
       put(moveProps(d.m, 0, 0))
       const nb = boxOf(d.design, d.el)
       // A side handle on a picture scales it about its middle. On anything else it leaves the top (or left) where it is:
-      // text grows downwards as it wraps, and the block must not hop up while he sets its width.
+      // text grows downwards as it wraps, and the block must not hop up while the user sets its width.
       const anchor = (b: Box) => ({ x: sx > 0 ? b.x : sx < 0 ? b.x + b.w : d.img ? b.x + b.w / 2 : b.x, y: sy > 0 ? b.y : sy < 0 ? b.y + b.h : d.img ? b.y + b.h / 2 : b.y })
       const a0 = anchor(b0), a1 = anchor(nb)
       const mx = Math.round(a0.x - a1.x), my = Math.round(a0.y - a1.y)
@@ -634,6 +682,7 @@ export function Canvas() {
     }
     if (d.kind === 'move') {
       set({ guides: [] })
+      dropGhosts(d)
       const last = (d as { last?: Pt }).last
       if (!d.movers || !last) { // a click, not a drag
         if (d.through) select(d.design, d.through)
@@ -698,7 +747,7 @@ export function Canvas() {
     }
     const f = frames.get(design), dd = s.designs[design]
     const at = f ? { x: p.x - dd.x + f.ox, y: p.y - dd.y + f.oy } : undefined
-    // The document under the pointer is on its way out (the copy he just left is being saved). The first click of this
+    // The document under the pointer is on its way out (the copy the user just left is being saved). The first click of this
     // double-click selected the piece by where it will be: go into it once the new document is in.
     if (isReloading(design)) {
       if (isTextLeaf(el)) { set({ afterLoad: { design, sid: null, edit: true, at } }); setTimeout(() => { const a = get().afterLoad; if (a && a.sid === null && a.design === design) set({ afterLoad: null }) }, 4000) } // (never left waiting for a reload that does not come)

@@ -152,6 +152,40 @@ h1{font-size:32px;font-weight:700;margin:0 0 24px;letter-spacing:-.01em}
 .chip{padding:2px 8px;border-radius:12px;font-size:13px;color:var(--muted);border:1px solid var(--line)}
 .chip:hover{background:var(--hover)}
 .chip.on{background:var(--pill-blue-bg);color:var(--pill-blue-fg);border-color:transparent}
+.chip.bdd{display:inline-flex;align-items:center;gap:5px}
+.chip.bdd .car{font-size:9px;opacity:.6}
+.bmenu{min-width:170px}
+.bmenu button{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.bmenu .ck{color:var(--muted);font-size:12px}
+.chip.pjtoggle{display:inline-flex;align-items:center;gap:5px;margin-left:6px}
+.chip.pjtoggle i{width:7px;height:7px;border-radius:50%}
+.chip.pjtoggle .car{font-size:9px;opacity:.6}
+.chip.pjtoggle.open:not(.on){background:var(--hover)}
+.projbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:-2px 0 10px}
+.projbar .plabel{font-size:12px;color:var(--faint);margin-right:2px}
+.pchip{position:relative;display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:12px;font-size:13px;color:var(--muted);border:1px solid var(--line);cursor:pointer;user-select:none;background:none}
+.pchip:hover{background:var(--hover)}
+.pchip.on{color:var(--text);border-color:var(--pc);box-shadow:inset 0 0 0 1px var(--pc)}
+.pchip.hid{opacity:.5;border-style:dashed}
+.pchip.over{background:var(--hover);box-shadow:inset 0 0 0 2px var(--pc)}
+.pchip .pdot{width:8px;height:8px;border-radius:50%;background:var(--pc);flex:none}
+.pchip .pn{font-size:11.5px;color:var(--faint)}
+.pchip .pmore{display:none;margin:-2px -5px -2px 0;padding:0 4px;border-radius:6px;color:var(--faint);font-size:13px;line-height:18px}
+.pchip:hover .pmore,.pchip.on .pmore{display:inline-block}
+.pchip .pmore:hover{background:var(--hover);color:var(--text)}
+.pchip input{border:0;outline:0;background:none;font:inherit;color:var(--text);width:140px;padding:0}
+.paddbtn{font-size:13px;color:var(--faint);padding:3px 8px;border-radius:12px}
+.paddbtn:hover{background:var(--hover);color:var(--text)}
+.pmenu{position:absolute;z-index:50;top:calc(100% + 6px);left:0;min-width:180px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.14);padding:6px;cursor:default}
+.pmenu button{display:block;width:100%;text-align:left;padding:6px 9px;border-radius:6px;font-size:13px;color:var(--text)}
+.pmenu button:hover{background:var(--hover)}
+.pmenu button.danger{color:#d44c47}
+.pmenu .sw{display:flex;gap:6px;padding:6px 9px 8px;flex-wrap:wrap}
+.pmenu .sw i{width:16px;height:16px;border-radius:50%;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)}
+.pmenu .sw i.on{outline:2px solid var(--text);outline-offset:1px}
+.pmenu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.ptag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);max-width:140px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ptag i{width:7px;height:7px;border-radius:50%;flex:none}
 .newbtn{background:var(--accent);color:#fff;border-radius:4px;padding:3px 10px;font-weight:500;margin-bottom:6px}
 .newbtn:hover{filter:brightness(.95)}
 
@@ -330,8 +364,11 @@ button.ag-think{border:0;font:inherit;font-size:13.5px;cursor:pointer;text-align
 .ag.dropping{outline:2px dashed var(--accent);outline-offset:-2px}
 @media (max-width:700px){ .ag-send textarea{font-size:16px} .ag-open{display:none !important} }
 /* Studio boards tab: a tile per board with a small picture of what is on it */
-.sb-sec{font-size:12px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin:22px 2px 10px}
-.sb-sec:first-child{margin-top:8px}
+.sb-sec{display:flex;align-items:center;gap:6px;width:100%;padding:4px 2px;border:0;background:none;font:inherit;font-size:12px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin:18px 0 6px;cursor:pointer;text-align:left}
+.sb-sec:hover{color:var(--muted)}
+.sb-sec span{font-weight:400}
+.sb-sec .tw{transform:rotate(90deg);transition:transform .12s}
+.sb-sec.shut .tw{transform:none}
 .sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 .sb{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:pointer;text-decoration:none;color:inherit;position:relative;min-width:0}
 .sb:hover{border-color:var(--faint)}
@@ -347,12 +384,24 @@ button.ag-think{border:0;font:inherit;font-size:13.5px;cursor:pointer;text-align
 .sb .nm{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb .cd{color:var(--muted);font-size:12px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb .gone{color:rgb(212,76,71)}
-.sb .acts{position:absolute;top:6px;right:6px;display:flex;gap:4px}
+.sb .acts{position:absolute;top:6px;right:6px;display:flex;flex-wrap:nowrap;width:max-content;align-items:flex-start;gap:4px}
+.sb .acts button{height:25px;align-items:center;justify-content:center}
 .sb .acts button{display:flex;padding:5px;border-radius:6px;border:0;cursor:pointer;background:var(--bg,#fff);color:var(--muted);opacity:0;box-shadow:0 0 0 1px var(--line)}
 .sb:hover .acts button,.sb .acts .star.on{opacity:1}
 .sb .acts .star.on{color:rgb(223,171,1)}
+.sb .acts .del{margin:0;padding:5px}
 .sb .acts .del:hover{color:rgb(212,76,71)}
 .sb-empty{color:var(--faint);padding:20px 6px}
+.sb-studios{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.sb-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+.sb-chip span{color:var(--faint);font-size:12px}
+.sb-chip:hover{background:var(--hover);color:inherit}
+.sb-chip.on{background:var(--text,#fff);border-color:transparent;color:var(--bg,#000)}
+.sb-chip.on span{color:inherit;opacity:.6}
+.sb-chip.drop{border-color:rgb(35,131,226);border-style:dashed;background:var(--hover);color:inherit}
+.sb-chip-edit{padding:5px 11px;border-radius:999px;border:1px solid rgb(35,131,226);background:none;color:inherit;font:inherit;font-size:13px;width:140px;outline:none}
+.sb .nm input{width:100%;font:inherit;padding:1px 4px;margin:-2px -5px;border:1px solid rgb(35,131,226);border-radius:4px;background:var(--bg,#fff);color:inherit;outline:none}
+.sb .stn{color:var(--faint)}
 .sb-more{margin:20px 2px;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:none;color:inherit;font:inherit;cursor:pointer}
 .sb-more:hover{background:var(--hover)}
 @media (max-width:700px){ .sb .acts button{opacity:1} .sb-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px} .sb .pv{height:110px} }
@@ -520,6 +569,7 @@ body.peek-sizing .peek{transition:none}
     <div class="filters" id="filters"></div>
     <button class="newbtn" id="newbtn">New</button>
   </div>
+  <div class="projbar" id="projbar"></div>
   <div id="view"></div>
 </div>
 
@@ -533,7 +583,16 @@ const PILL = {"Next":"p-Next","Deep focus":"p-focus","Orchestrating":"p-prog","D
 const LEGACY = {"In progress":"Orchestrating"};
 const normalize = () => board.cards.forEach(c => { if(LEGACY[c.status]) c.status = LEGACY[c.status]; if(!STATUSES.includes(c.status)) c.status = "Next"; });
 const TAG_COLORS = ["orange","pink","blue","purple","yellow"];
-let board = {brands:[],cards:[]};
+let board = {brands:[],cards:[],projects:[]};
+// Projects: your own groups of cards (one launch, one push). Create, rename, recolor, hide, delete: nothing is fixed.
+const PCOLORS = ["#2f80ed","#e03e3e","#d9730d","#dfab01","#0f7b6c","#6940a5","#ad1a72","#64473a","#787774"];
+let proj = (() => { try { return localStorage.getItem("projPick") || ""; } catch(e) { return ""; } })();
+let showHiddenProj = false, projMenu = null, projEdit = null;
+// the Projects row is folded away by default: a small "Projects" chip next to the brand filters opens it
+let projOpen = (() => { try { return localStorage.getItem("projOpen") === "1"; } catch(e) { return false; } })();
+function setProjOpen(v){ projOpen = v; try { localStorage.setItem("projOpen", v ? "1" : ""); } catch(e) {} projMenu = null; if(!v) projEdit = null; render(); }   // projEdit: id being renamed, or "new"
+const projOf = id => (board.projects||[]).find(p => p.id === id);
+function pickProj(id){ proj = id || ""; try { localStorage.setItem("projPick", proj); } catch(e) {} projMenu = null; render(); }
 let view = "board", filter = null, openId = null, dragId = null, ver = null, build = null;
 
 const $ = s => document.querySelector(s);
@@ -577,7 +636,8 @@ document.addEventListener("dragend", () => { pressed = false; setTimeout(settle,
 let saveT;
 let dirty = false;
 let synced = {};          // id -> JSON of each card as last agreed with the server
-const snap = () => { synced = Object.fromEntries(board.cards.map(c => [c.id, JSON.stringify(c)])); };
+let syncedP = "[]";      // the project list as last agreed with the server
+const snap = () => { synced = Object.fromEntries(board.cards.map(c => [c.id, JSON.stringify(c)])); syncedP = JSON.stringify(board.projects || []); };
 function save(){
   dirty = true; clearTimeout(saveT);
   saveT = setTimeout(push, 300);
@@ -599,7 +659,8 @@ function merge(server){
     delete mine[sc.id];
   }
   for(const id in mine) if(!(id in synced)) out.push(mine[id]);        // cards I created
-  return {...server, brands:[...new Set([...(server.brands||[]), ...board.brands])], cards: out};
+  const projects = JSON.stringify(board.projects || []) !== syncedP ? board.projects : (server.projects || []);   // I changed projects -> mine
+  return {...server, brands:[...new Set([...(server.brands||[]), ...board.brands])], projects, cards: out};
 }
 async function push(tries = 0){
   try{
@@ -619,7 +680,7 @@ async function push(tries = 0){
 }
 async function load(){
   const r = await fetch("/api/board"); board = await r.json(); ver = r.headers.get("X-Version");
-  board.brands ||= []; board.cards ||= []; normalize(); snap();
+  board.brands ||= []; board.cards ||= []; board.projects ||= []; normalize(); snap();
   render();
 }
 
@@ -655,12 +716,97 @@ function flash(t){ const s=$("#saved"); s.textContent=t; s.classList.add("on"); 
 /* ---------- filters ---------- */
 function renderFilters(){
   const f = $("#filters");
-  f.innerHTML = [`<button class="chip ${!filter?"on":""}" data-b="">All</button>`]
-    .concat(board.brands.map(b=>`<button class="chip ${filter===b?"on":""}" data-b="${esc(b)}">${esc(b)}</button>`)).join("");
-  f.querySelectorAll(".chip").forEach(c => c.onclick = () => { filter = c.dataset.b || null; render(); });
+  // brand: one dropdown ("All brands ▾"); its menu is fixed to the page so a scrolling filter bar can't clip it
+  f.innerHTML = `<button class="chip bdd ${filter ? "on" : ""}" title="Filter by brand">${filter ? esc(filter) : "All brands"}<span class="car">▾</span></button>`
+    + (() => { const p = projOf(proj); return `<button class="chip pjtoggle ${projOpen ? "open" : ""} ${p ? "on" : ""}" title="${projOpen ? "Hide" : "Show"} projects">${p ? `<i style="background:${p.color}"></i>${esc(p.name)}` : "Projects"}<span class="car">${projOpen ? "▴" : "▾"}</span></button>`; })();
+  f.querySelector(".bdd").onclick = e => { e.stopPropagation(); brandMenu(e.currentTarget); };
+  f.querySelector(".pjtoggle").onclick = () => setProjOpen(!projOpen);
 }
-const visible = () => board.cards.filter(c => !filter || c.brand === filter);
+function brandMenu(btn){
+  const old = $("#bmenu"); if(old){ old.remove(); return; }
+  const r = btn.getBoundingClientRect(), m = document.createElement("div");
+  m.id = "bmenu"; m.className = "pmenu bmenu";
+  m.style.cssText = `position:fixed;top:${r.bottom + 6}px;left:${Math.max(8, Math.min(r.left, innerWidth - 200))}px`;
+  m.innerHTML = [["", "All brands"], ...board.brands.map(b => [b, b])].map(([v, t]) =>
+    `<button data-b="${esc(v)}" class="${(filter || "") === v ? "cur" : ""}">${v ? tag(v) : esc(t)}${(filter || "") === v ? `<span class="ck">✓</span>` : ""}</button>`).join("");
+  document.body.appendChild(m);
+  m.querySelectorAll("button").forEach(b => b.onclick = () => { filter = b.dataset.b || null; m.remove(); render(); });
+  const close = e => { if(!m.contains(e.target)){ m.remove(); document.removeEventListener("pointerdown", close, true); } };
+  setTimeout(() => document.addEventListener("pointerdown", close, true));
+}
+const visible = () => board.cards.filter(c => (!filter || c.brand === filter) && (!proj || c.project === proj));
 const byOrder = (a,b) => (a.order??0)-(b.order??0);
+
+/* ---------- projects ---------- */
+function addProject(name){
+  const used = new Set((board.projects||[]).map(p => p.color));
+  const p = {id: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2,5), name, color: PCOLORS.find(c => !used.has(c)) || PCOLORS[(board.projects||[]).length % PCOLORS.length]};
+  (board.projects ||= []).push(p); save(); return p;
+}
+function projTag(c){
+  const p = projOf(c.project); if(!p || proj === p.id || !projOpen) return "";   // folded away: no project tags on cards either
+  return `<span class="ptag" title="Project: ${esc(p.name)}"><i style="background:${p.color}"></i>${esc(p.name)}</span>`;
+}
+function renderProjects(){
+  const el = $("#projbar"); if(!el) return;
+  if(projEdit !== null && el.querySelector(".pname") === document.activeElement) return;   // don't redraw under your typing
+  const all = board.projects || [];
+  if(proj && !projOf(proj)) proj = "";
+  const shown = all.filter(p => !p.hidden || showHiddenProj || p.id === proj), nHidden = all.filter(p => p.hidden).length;
+  const count = p => { const cs = board.cards.filter(c => c.project === p.id && (!filter || c.brand === filter)); return `${cs.filter(c => c.status === "Done").length}/${cs.length}`; };
+  const chip = p => projEdit === p.id
+    ? `<span class="pchip on" style="--pc:${p.color}" data-p="${p.id}"><span class="pdot"></span><input class="pname" value="${esc(p.name)}" spellcheck="false"></span>`
+    : `<span class="pchip ${proj === p.id ? "on" : ""} ${p.hidden ? "hid" : ""}" style="--pc:${p.color}" data-p="${p.id}" title="Click to show only this project · double-click to rename · drop a card here to add it"><span class="pdot"></span>${esc(p.name)}<span class="pn">${count(p)}</span><span class="pmore" title="Edit project">⋯</span>${projMenu === p.id ? menu(p) : ""}</span>`;
+  const menu = p => `<div class="pmenu" onclick="event.stopPropagation()">
+      <button data-a="rename">Rename</button>
+      <div class="sw">${PCOLORS.map(c => `<i data-c="${c}" class="${c === p.color ? "on" : ""}" style="background:${c}"></i>`).join("")}</div>
+      <button data-a="hide">${p.hidden ? "Show in the bar" : "Hide from the bar"}</button>
+      <hr><button data-a="delete" class="danger">Delete project</button></div>`;
+  el.innerHTML = (proj ? `<button class="paddbtn" id="pall" title="Show every card">All cards</button>` : "") + shown.map(chip).join("") +
+    (nHidden ? `<button class="paddbtn" id="phid">${showHiddenProj ? "Hide hidden" : `${nHidden} hidden`}</button>` : "") +
+    (projEdit === "new" ? `<span class="pchip on" style="--pc:var(--accent)"><span class="pdot"></span><input class="pname" placeholder="Project name" spellcheck="false"></span>` : `<button class="paddbtn" id="padd">+ Project</button>`);
+  const inp = el.querySelector(".pname");
+  if(inp){
+    inp.focus(); inp.select();
+    const done = ok => {
+      if(projEdit === null) return;
+      const v = inp.value.trim(), id = projEdit; projEdit = null;
+      if(ok && v){ if(id === "new") pickProj(addProject(v).id); else { projOf(id).name = v; save(); } }
+      render();
+    };
+    inp.onkeydown = e => { if(e.key === "Enter"){ e.preventDefault(); done(true); } if(e.key === "Escape") done(false); e.stopPropagation(); };
+    inp.onblur = () => done(true);
+  }
+  el.querySelector("#pall")?.addEventListener("click", () => pickProj(""));
+  el.querySelector("#padd")?.addEventListener("click", () => { projEdit = "new"; projMenu = null; renderProjects(); });
+  el.querySelector("#phid")?.addEventListener("click", () => { showHiddenProj = !showHiddenProj; renderProjects(); });
+  el.querySelectorAll(".pchip[data-p]").forEach(ch => {
+    const p = projOf(ch.dataset.p); if(!p || projEdit === p.id) return;
+    ch.onclick = e => {
+      if(e.target.closest(".pmore")){ e.stopPropagation(); projMenu = projMenu === p.id ? null : p.id; renderProjects(); return; }
+      pickProj(proj === p.id ? "" : p.id);
+    };
+    ch.ondblclick = e => { e.preventDefault(); projEdit = p.id; projMenu = null; renderProjects(); };
+    ch.oncontextmenu = e => { e.preventDefault(); projMenu = p.id; renderProjects(); };
+    ch.ondragover = e => { if(dragId){ e.preventDefault(); ch.classList.add("over"); } };
+    ch.ondragleave = () => ch.classList.remove("over");
+    ch.ondrop = e => { e.preventDefault(); ch.classList.remove("over"); const c = board.cards.find(x => x.id === dragId); if(c){ c.project = p.id; save(); flash(`Added to ${p.name}`); dragId = null; render(); } };
+    ch.querySelectorAll(".pmenu [data-a]").forEach(b => b.onclick = () => {
+      const a = b.dataset.a; projMenu = null;
+      if(a === "rename") projEdit = p.id;
+      if(a === "hide"){ p.hidden = !p.hidden; if(!p.hidden) delete p.hidden; if(p.hidden && proj === p.id) proj = ""; save(); }
+      if(a === "delete"){
+        const n = board.cards.filter(c => c.project === p.id).length;
+        if(!confirm(`Delete the project "${p.name}"?` + (n ? ` Its ${n} card${n > 1 ? "s stay" : " stays"} on the board.` : ""))) return renderProjects();
+        board.projects = board.projects.filter(x => x !== p); board.cards.forEach(c => { if(c.project === p.id) delete c.project; });
+        if(proj === p.id) proj = ""; save();
+      }
+      render();
+    });
+    ch.querySelectorAll(".pmenu .sw i").forEach(i => i.onclick = () => { p.color = i.dataset.c; save(); render(); });
+  });
+}
+document.addEventListener("click", e => { if(projMenu && !e.target.closest(".pchip")){ projMenu = null; renderProjects(); } });
 
 /* ---------- card html ---------- */
 let hasCanvas = new Set();
@@ -676,7 +822,7 @@ function cardHTML(c, hit){
   const n = c.steps?.length||0, d = (c.steps||[]).filter(s=>s.done).length;
   return `<div class="card ${c.status==="Done"?"done":""}" draggable="true" data-id="${c.id}">
     <div class="t">${hit ? hit.title : esc(c.title)||''}</div>${hit?.why ? `<div class="why">${hit.why}</div>` : ""}
-    <div class="meta">${tag(c.brand)}${agentsMeta(agents[c.id])}${clockFor(c.id)}${c.studio||hasCanvas.has(c.id)?CANVAS_ICON:""}${n?`<span class="steps-mini"><span class="bar"><i style="width:${d/n*100}%"></i></span>${d}/${n}</span>`:""}</div>
+    <div class="meta">${tag(c.brand)}${projTag(c)}${agentsMeta(agents[c.id])}${clockFor(c.id)}${c.studio||hasCanvas.has(c.id)?CANVAS_ICON:""}${n?`<span class="steps-mini"><span class="bar"><i style="width:${d/n*100}%"></i></span>${d}/${n}</span>`:""}</div>
   </div>`;
 }
 
@@ -791,7 +937,8 @@ window.addEventListener("message", e => { if(e.data && typeof e.data.supportOpen
 
 /* ---------- views ---------- */
 function render(){
-  renderFilters();
+  renderFilters(); renderProjects();
+  $("#projbar").style.display = view === "board" && projOpen ? "" : "none";
   $("#filters").style.visibility = view === "board" ? "" : "hidden";
   $("#newbtn").style.visibility = view === "board" ? "" : "hidden";
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.v===view));
@@ -957,7 +1104,14 @@ async function loadStudio(){
   try{ studioBoards = (await (await fetch("/api/studio-boards")).json()).boards; }catch(e){ studioBoards = studioBoards || []; }
   if(view === "studio") renderStudio();
 }
-let studioAll = false;                 // only pinned boards draw until "Show all" is pressed (per visit)
+let studioAll = false;
+let sbFolded = JSON.parse(localStorage.getItem("sbFolded") || "[]");   // the Studio tab's folded sections ("perm", "rest")
+let studioPick = localStorage.getItem("studioPick") || "";   // the Studio being looked at ("" = all of them)
+const PENCIL = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M10.5 2.5 13.5 5.5 5.5 13.5 2.2 13.8 2.5 10.5z"/></svg>`;
+async function studioSet(name, change){
+  const r = await fetch("/api/studio-set", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({board: name, ...change})});
+  if(!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Studio is not answering");
+}                 // only pinned boards draw until "Show all" is pressed (per visit)
 const sbPreviews = new Map();          // board name -> what is on it (asked for once, when its tile is first on screen)
 const TRASH = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.2h10.4M6.2 4.2V2.8h3.6v1.4M4.2 4.2l.6 9h6.4l.6-9M6.7 6.8v4M9.3 6.8v4"/></svg>`;
 function sbPreviewHtml(b, p){
@@ -1001,17 +1155,77 @@ function renderStudio(){
     const card = c ? esc(c.title) + (c.status === "Done" ? " · done" : "") + (b.cards.length > 1 ? ` +${b.cards.length-1}` : "") : "";
     return `<a class="sb" href="${esc(b.url)}" target="_blank" rel="noopener" data-n="${esc(b.name)}" title="${esc(b.name)}${card ? " — " + card : ""}">
       <div class="pv"></div>
-      <div class="info"><div class="nm">${esc(b.name)}</div>
-        <div class="cd"><span class="ct"></span>${b.exists ? "" : `<span class="gone">folder missing · </span>`}${ago(b.updated)}</div></div>
-      <div class="acts"><button class="star ${b.kept?"on":""}" title="${b.kept?"Unpin":"Pin: always shown here"}">${STAR(b.kept)}</button><button class="del" title="Delete this board">${TRASH}</button></div></a>`;
+      <div class="info"><div class="nm">${esc(b.title)}</div>
+        <div class="cd">${studioPick ? "" : `<span class="stn">${esc(b.studio)} · </span>`}<span class="ct"></span>${b.exists ? "" : `<span class="gone">folder missing · </span>`}${ago(b.updated)}</div></div>
+      <div class="acts"><button class="ren" title="Rename (drag the tile onto a Studio above to move it)">${PENCIL}</button><button class="star ${b.kept?"on":""}" title="${b.kept?"Unpin":"Pin: always shown here"}">${STAR(b.kept)}</button><button class="del" title="Delete this board">${TRASH}</button></div></a>`;
   };
-  const pinned = studioBoards.filter(b => b.kept), rest = studioBoards.filter(b => !b.kept);
-  const showRest = studioAll || !pinned.length;
-  $("#view").innerHTML = !studioBoards.length ? `<div class="sb-empty">No Studio boards yet.</div>` :
-    (pinned.length ? `<div class="sb-sec">Permanent</div><div class="sb-grid">${pinned.map(tile).join("")}</div>` : "") +
-    (showRest ? (rest.length ? `<div class="sb-sec">${pinned.length ? "Everything else" : "All boards"}</div><div class="sb-grid">${rest.map(tile).join("")}</div>` : "")
+  const studios = [...new Set(studioBoards.map(b => b.studio))].sort((a, b) => a === "General" ? 1 : b === "General" ? -1 : a.localeCompare(b));
+  if(studioPick && !studios.includes(studioPick)) studioPick = "";
+  const shown = studioBoards.filter(b => !studioPick || b.studio === studioPick);
+  const pinned = shown.filter(b => b.kept), rest = shown.filter(b => !b.kept);
+  const showRest = studioAll || !pinned.length || !!studioPick;
+  // a section folds and unfolds when its title is clicked; remembered per section
+  const sec = (key, label, list) => { const shut = sbFolded.includes(key);
+    return `<button class="sb-sec${shut ? " shut" : ""}" data-k="${key}"><svg class="tw" viewBox="0 0 16 16" width="11" height="11"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${esc(label)}<span>${list.length}</span></button>` + (shut ? "" : `<div class="sb-grid">${list.map(tile).join("")}</div>`); };
+  const chip = (st, label, n) => `<button class="sb-chip${studioPick === st ? " on" : ""}" data-st="${esc(st)}"${st ? ` title="Double-click to rename this Studio. Drop a board here to move it in."` : ""}>${esc(label)}<span>${n}</span></button>`;
+  const chips = `<div class="sb-studios">${chip("", "All", studioBoards.length)}${studios.map(st => chip(st, st, studioBoards.filter(b => b.studio === st).length)).join("")}</div>`;
+  $("#view").innerHTML = !studioBoards.length ? `<div class="sb-empty">No Studio boards yet.</div>` : chips +
+    (pinned.length ? sec("perm", "Permanent", pinned) : "") +
+    (showRest ? (rest.length ? sec("rest", pinned.length ? "Everything else" : "All boards", rest) : "")
               : (rest.length ? `<button class="sb-more">Show all boards (${rest.length} more)</button>` : ""));
   const more = document.querySelector(".sb-more"); if(more) more.onclick = () => { studioAll = true; renderStudio(); };
+  document.querySelectorAll(".sb-sec").forEach(h => h.onclick = () => {
+    const k = h.dataset.k; sbFolded = sbFolded.includes(k) ? sbFolded.filter(x => x !== k) : [...sbFolded, k];
+    localStorage.setItem("sbFolded", JSON.stringify(sbFolded)); renderStudio();
+  });
+  document.querySelectorAll(".sb-chip").forEach(c => {
+    const st = c.dataset.st;
+    c.onclick = () => { studioPick = st; localStorage.setItem("studioPick", st); renderStudio(); };
+    if(!st) return;
+    c.ondragover = e => { if(e.dataTransfer.types.includes("text/studio-board")){ e.preventDefault(); c.classList.add("drop"); } };
+    c.ondragleave = () => c.classList.remove("drop");
+    c.ondrop = async e => {
+      e.preventDefault(); c.classList.remove("drop");
+      const b = studioBoards.find(x => x.name === e.dataTransfer.getData("text/studio-board")); if(!b || b.studio === st) return;
+      b.studio = st; renderStudio();
+      try{ await studioSet(b.name, {studio: st}); }catch(err){ alert("Couldn't move it: " + err.message); }
+      loadStudio();
+    };
+    c.ondblclick = () => {
+      c.outerHTML = `<input class="sb-chip-edit" value="${esc(st)}">`;
+      const inp = document.querySelector(".sb-chip-edit"); inp.focus(); inp.select();
+      let done = false;
+      const save = async ok => {
+        if(done) return; done = true;
+        const to = inp.value.replace(/\s+/g, " ").trim().replace(/\s+studio$/i, "");
+        if(!ok || !to || to === st){ renderStudio(); return; }
+        const them = studioBoards.filter(b => b.studio === st);
+        them.forEach(b => b.studio = to); if(studioPick === st){ studioPick = to; localStorage.setItem("studioPick", to); } renderStudio();
+        try{ for(const b of them) await studioSet(b.name, {studio: to}); }catch(err){ alert("Couldn't rename it: " + err.message); }
+        loadStudio();
+      };
+      inp.onkeydown = e => { e.stopPropagation(); if(e.key === "Enter") save(true); if(e.key === "Escape") save(false); };
+      inp.onblur = () => save(true);
+    };
+  });
+  document.querySelectorAll(".sb").forEach(el => el.ondragstart = e => { e.dataTransfer.setData("text/studio-board", el.dataset.n); e.dataTransfer.effectAllowed = "move"; });
+  document.querySelectorAll(".sb .ren").forEach(btn => btn.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    const tileEl = btn.closest(".sb"), b = studioBoards.find(x => x.name === tileEl.dataset.n), nm = tileEl.querySelector(".nm");
+    nm.innerHTML = `<input class="sb-name-edit" value="${esc(b.title)}">`;
+    const inp = nm.querySelector("input"); inp.focus(); inp.select();
+    inp.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); };
+    let done = false;
+    const save = async ok => {
+      if(done) return; done = true;
+      const to = inp.value.replace(/\s+/g, " ").trim();
+      if(!ok || !to || to === b.title){ renderStudio(); return; }
+      const was = b.title; b.title = to; renderStudio();
+      try{ await studioSet(b.name, {title: to}); }catch(err){ b.title = was; renderStudio(); alert("Couldn't rename it: " + err.message); }
+    };
+    inp.onkeydown = ev => { ev.stopPropagation(); if(ev.key === "Enter"){ ev.preventDefault(); save(true); } if(ev.key === "Escape") save(false); };
+    inp.onblur = () => save(true);
+  });
   if(sbSeen) sbSeen.disconnect();
   sbSeen = new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ sbSeen.unobserve(e.target); sbFill(e.target); } }), {rootMargin: "200px"});
   document.querySelectorAll(".sb").forEach(el => sbSeen.observe(el));
@@ -1158,6 +1372,7 @@ function autoScroll(x, y){
 /* ---------- create / peek ---------- */
 function newCard(status="Next", brand){
   const c = {id:uid(), title:"", brand: brand ?? filter ?? "", status, order:-1, notes:"", steps:[], created:Date.now()};
+  if(proj && projOf(proj)) c.project = proj;
   board.cards.push(c); save(); openPeek(c.id, true);
 }
 function openPeek(id, focus){
@@ -1182,6 +1397,7 @@ function renderPeek(){
       <div class="ptitle" contenteditable="true" spellcheck="false">${esc(c.title)}</div>
       <div class="prop"><div class="k">Status</div><div class="v" id="vstatus"></div></div>
       <div class="prop"><div class="k">Brand</div><div class="v" id="vbrand"></div></div>
+      <div class="prop"><div class="k">Project</div><div class="v" id="vproj"></div></div>
       <div id="agentbox"></div>
       <div class="hr"></div>
       <div id="steps"></div>
@@ -1218,6 +1434,15 @@ function refreshPeekProps(c){
     <select>${STATUSES.map(s=>`<option ${s===c.status?"selected":""}>${s}</option>`).join("")}</select>`;
   $("#vbrand").innerHTML = (c.brand?tag(c.brand):`<span style="color:var(--faint)">—</span>`) +
     `<select><option value="">—</option>${board.brands.map(b=>`<option ${b===c.brand?"selected":""}>${esc(b)}</option>`).join("")}<option value="__new">+ New brand…</option></select>`;
+  const pp = projOf(c.project);
+  $("#vproj").innerHTML = (pp ? `<span class="ptag"><i style="background:${pp.color}"></i>${esc(pp.name)}</span>` : `<span style="color:var(--faint)">—</span>`) +
+    `<select><option value="">—</option>${(board.projects||[]).map(p=>`<option value="${p.id}" ${p.id===c.project?"selected":""}>${esc(p.name)}${p.hidden?" (hidden)":""}</option>`).join("")}<option value="__new">+ New project…</option></select>`;
+  $("#vproj select").onchange = e => {
+    let v = e.target.value;
+    if(v === "__new"){ const n = (prompt("Project name") || "").trim(); v = n ? addProject(n).id : (c.project || ""); }
+    if(v) c.project = v; else delete c.project;
+    save(); refreshPeekProps(c); renderProjects(); renderLists();
+  };
   $("#vstatus select").onchange = e => { c.status = e.target.value; c.order = -1; if(c.status !== "Next") c.today = false; save(); refreshPeekProps(c); renderLists(); };
   $("#vbrand select").onchange = e => {
     let v = e.target.value;

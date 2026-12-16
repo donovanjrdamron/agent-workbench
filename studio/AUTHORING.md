@@ -44,7 +44,7 @@ body{margin:0}
 
 - **One `.ad` element per file**, fixed pixel size, `position:relative; overflow:hidden`. 4:5 is 1080×1350, 9:16 is 1080×1920. The board treats `.ad` (or any element with `data-artboard`) as the frame.
 - `body{margin:0}`. No wrapper between `body` and `.ad`.
-- 4:5 and 9:16 are **separate files** in the same folder: `index.html` and `index-9x16.html`. Re-lay out the 9:16 by hand to use the whole canvas (no story safe-zone layouts, and the safe-zone overlay is gone from the board).
+- 4:5 and 9:16 are **separate files** in the same folder: `index.html` and `index-9x16.html`. Re-lay out the 9:16 by hand to use the whole canvas (user rule: no story safe-zone layouts, and the safe-zone overlay is gone from the board).
 
 ### One piece, one element
 

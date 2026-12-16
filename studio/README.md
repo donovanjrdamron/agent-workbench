@@ -14,7 +14,7 @@ A Figma-style canvas over the agent's own HTML files. **The HTML file is the des
 Agents design in HTML and CSS: masks, transforms, flexbox, mixed type in one line, inline SVG. An audit of ~340 recent files showed any other format loses some of that. So the editor renders each file live in the browser and writes the user's hand edits back into that same file as the smallest possible change.
 
 - **Agent:** writes and edits HTML files exactly as before. Saving a file updates the canvas within 2 seconds.
-- **the user:** clicks any element to move, resize, restyle or retype it. Each edit lands as an inline style or text change on that one element. Every other byte of the file stays the same.
+- **You:** clicks any element to move, resize, restyle or retype it. Each edit lands as an inline style or text change on that one element. Every other byte of the file stays the same.
 - **Export** renders the real file in headless Chromium. Output is pixel-identical to the canvas.
 
 ## Agent workflow
@@ -86,7 +86,7 @@ The live Studio (port 4517) runs `git fetch` 20 seconds after it starts and ever
 
 ## Planning on the board
 
-A board is also where the task is planned. Next to the design frames, the user lays out **planning objects**. They are stored in the board's `state.json` and never touch an HTML file:
+A board is also where the task is planned. Next to the design frames, you lay out **planning objects**. They are stored in the board's `state.json` and never touch an HTML file:
 - **Step boxes** (B): the + on each side adds the next step, joined by an arrow. Typing goes straight into a new box.
 - **Sections** (S): named areas. Dragging a section moves everything in it, design frames included.
 - **Pictures and videos**: drop them on the bare board, or use the media button. **+ Note** ties a note to one, and the note moves with it. A picture dragged onto an ad goes into its HTML, and its notes become comments on that ad.
@@ -96,7 +96,7 @@ A board is also where the task is planned. Next to the design frames, the user l
 
 When the board belongs to a card on the work board, a **Claude** panel at top right shows that card's live session and can send it a follow-up. It uses the work board server, set with `WORKBOARD_URL` (default `http://127.0.0.1:4477`).
 
-## What the user can do in the editor
+## What you can do in the editor
 
 - **Draw a frame anywhere (F).** Drag on the board for any size, or click for a 4:5 ad. It is a new HTML file with an empty `.ad`. Double-click a frame's label to call it anything: that is its title on the board, the file keeps its own name. Drag the right or bottom edge of a selected frame to resize it.
 - **Pieces can sit on the bare board.** Drop or paste a picture outside the frames, or use the text and box tools there. Each one is a small file of its own under `loose/`.
@@ -161,3 +161,21 @@ Select a picture (on the board, or an image inside an ad, in the right panel) fo
 The first use opens Higgsfield's sign-in (`/oauth/higgsfield/start`). The sign-in is kept in
 `~/Library/Application Support/Studio/settings.json` (owner-only), never in code.
 Results are saved in the board folder's `studio-assets/` and replace the picture as one undo step (⌘Z brings the old one back).
+
+## Video timelines
+
+On the desktop board, double-click a video or right-click and choose **Edit timeline**.
+Studio uses local FFmpeg and FFprobe to prepare a seekable proxy, waveform and filmstrip once per source.
+Use Space to play, arrows to step, Shift with arrows to jump ten frames and +/− to zoom. B splits at the playhead. J joins the selected clip to an adjacent previous clip. Q or W trims the current clip up to or after the playhead. Drag the edge handles, or adjust source in/out one frame at a time. Delete closes the gap. Undo and redo are ⌘Z and ⇧⌘Z. **Export MP4** downloads a new full-resolution cut from the board source. The board player keeps the original.
+
+A timeline is one linked picture and audio track, with source frames in ascending order. Open **Text** for searchable captions and titles. Double-click lettering in the player to edit it, drag it to move it, or drag a block or its edges above the video to change timing. Frame fields count from the start of the source. The purple rows contain graphics and titles. Orange blocks are captions. Import each independently editable part as its own layer with its own bounds and timing. Changing custom lettering uses live type for that piece. Restore original lettering brings its artwork back. Drag a corner to resize or the rotation handle to turn. Hold Shift to rotate in 15° steps or Alt to skip center snapping. With a text layer selected, arrows nudge it, Shift moves ten pixels, ⌘D duplicates it and B, Q and W split or trim that layer. Escape returns to clip editing.
+
+Existing text can be edited when the source has a matching clean plate and layer data. Plain MP4s accept additional text. For a layered project, prepare clean.mp4 and clean-preview.mp4 with identical framing and frame counts, layers.json with original source-frame layers, assets.json with fonts and graphic frame metadata, and art/ containing the referenced fonts and images in the timeline folder. Load the clean preview only after the files are ready. Keep this baseline immutable. Exports use Chrome and FFmpeg to composite changed ranges over the clean master and retain the board video elsewhere. Use constant-frame-rate reels up to ten minutes. The initial import is a single clip unless the edit points have been supplied. The first preview takes longer while the proxy is built.
+
+### Agent handoff
+
+1. Run `bin/studio timeline "<board>"` for video IDs and editor links.
+2. Run `bin/studio timeline "<board>" "<id>" > /tmp/edit.json` to read the newest saved cuts. Read this before refining or replacing a board video. The JSON includes frame rate and a project with original frame intervals. Each start is inclusive and each end exclusive.
+3. Change `project.clips` or `project.layers` in that copy and run `bin/studio timeline "<board>" "<id>" --apply /tmp/edit.json`. Preserve the user's edits. If the revision is stale, reread the timeline and reconcile before saving. An idle editor picks up changes within a few seconds.
+
+The local board state folder contains timelines/<source-key>/project.json and history.jsonl. The key depends on board item ID, source path, size and modification time. A new source gets a separate timeline. Replacing media does not transfer cuts to a different render. Keep old assets when revising. Undo and redo stacks live in the browser for the matching saved revision. User and agent saves are serialized by revision on the server.

@@ -5,7 +5,7 @@ import { create } from 'zustand'
 import { runTool, useAi } from '../ai'
 import { addBoardComment, addComment, copy, copyFrames, createFrame, duplicateFrames, pasteFrames, removeDesigns, deleteSelection, duplicate, editSelected, fitAll, fitSelection, focusDesign, paste, removeDesign, revert, selectParent, style, tidy, toggleHidden, zOrder, zoomTo } from '../commands'
 import { designAt, elOf, isPage, isTextLeaf, pick, piecesOf, sidOf } from '../dom'
-import { addNote, addSection, addStep, addText, copyItems, duplicateItems, flipItems, openFile, pasteItems, removeItems, selectAllItems, selectItems, startEdit } from '../items'
+import { addNote, addSection, addStep, addText, copyItems, duplicateItems, flipItems, openFile, openTimeline, pasteItems, removeItems, selectAllItems, selectItems, startEdit } from '../items'
 import { archiveFrames, exportDesign, itemOp } from '../net'
 import { copyRef, elementRef, frameRef, itemRef } from '../refs'
 import { ask, get, select, set, exported, toast } from '../store'
@@ -133,6 +133,7 @@ function itemMenu(ids: string[]): Entry[] {
   const one = ids.length === 1 ? s.items[ids[0]] : null
   const turnable = ids.map((i) => s.items[i]).filter((i) => i && i.kind !== 'arrow' && i.kind !== 'section' && i.kind !== 'file')
   return [
+    ...(one?.kind === 'video' && one.src ? [{ label: 'Edit timeline', run: () => openTimeline(one.id) } as Entry] : []),
     ...(one?.kind === 'file' && one.src ? [{ label: 'Open', run: () => openFile(one.src!) } as Entry, { label: 'Reveal in Finder', run: () => reveal('', one.src!.split('/').map(encodeURIComponent).join('/')) } as Entry, 'sep' as const] : []),
     ...(one && (one.kind === 'image' || one.kind === 'video') && one.src ? [{ label: 'Reveal in Finder', run: () => reveal('', one.src!) } as Entry, ...(one.kind === 'image' ? picEntries({ kind: 'item', id: one.id }) : ['sep' as const])] : []),
     { label: 'Copy', keys: '⌘C', run: () => copyItems() },

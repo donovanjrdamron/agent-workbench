@@ -1245,6 +1245,15 @@ class H(BaseHTTPRequestHandler):
             tmp = KEPT + ".tmp"; json.dump(ks, open(tmp, "w"), indent=1); os.replace(tmp, KEPT)
             open(os.path.join(HERE, "server.log"), "a").write(f"studio board removed: {name}\n")
             return self.send(200, '{"ok":true}')
+        if self.path == "/api/studio-set":   # {"board": name, "title"?: shown name, "studio"?: the Studio it is listed under}
+            try: d = json.loads(self.body()); name = str(d.get("board", ""))[:200]
+            except Exception: return self.send(400, "{}")
+            if not name: return self.send(400, "{}")
+            body = {"set": name, **{k: str(d[k])[:80] for k in ("title", "studio") if k in d}}
+            try: studio_up(); code, r = studio("POST", "/api/boards", body)
+            except Exception as e: code, r = 502, {"error": str(e)[:200]}
+            if code != 200: return self.send(code if code in (400, 404, 409) else 502, json.dumps({"error": r.get("error") or "Studio is not answering"}))
+            return self.send(200, '{"ok":true}')
         if self.path == "/api/kept":   # {"board": name, "keep": true|false}
             try: d = json.loads(self.body()); name = str(d.get("board", ""))[:200]
             except Exception: return self.send(400, "{}")
@@ -1596,7 +1605,8 @@ def studio_boards(base):
         except (OSError, ValueError): updated = created
         if name not in kept and board_empty(name, r.get("root", "")): continue      # nothing on it: not listed anywhere (permanent boards always are)
         on = sorted((c for c in cards if c.get("studio") == name), key=lambda c: c.get("status") == "Done")
-        out.append({"name": name, "kept": name in kept, "closed": bool(r.get("closed")), "exists": os.path.isdir(r.get("root", "")),
+        studio_name = r.get("studio") or (re.search(r"/(?:Studio|Dropbox)/([^/]+)/", r.get("root", "")) or [None, "General"])[1]
+        out.append({"name": name, "title": r.get("title") or name, "studio": studio_name, "kept": name in kept, "closed": bool(r.get("closed")), "exists": os.path.isdir(r.get("root", "")),
                     "created": created, "updated": updated, "order": i, "url": f"{base}/?board={quote(name)}",
                     "cards": [{"id": c["id"], "title": c["title"], "status": c.get("status"), "brand": c.get("brand", "")} for c in on]})
     pinned = sorted((b for b in out if b["kept"]), key=lambda b: kept.index(b["name"]))

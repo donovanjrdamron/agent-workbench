@@ -2,7 +2,10 @@
 """Tiny CLI so Claude sessions can keep the work board honest.  (card help = commands + the full procedure)
   card list                      active cards (not Done)
   card start <id> [focus]        move card to Orchestrating (or Deep focus with "focus")
-  card new "<title>" <brand> [focus]   create a card already in progress
+  card new "<title>" <brand> [focus] [--project "<name>"]   create a card already in progress
+                                 (--project puts it in that project; the project is made if it doesn't exist yet)
+  card project <id> "<name>"|none  put a card in a project (made if needed), or take it out
+  card projects                  the user's projects and how many of their cards are done
   card done <id>                 the task looks finished: marks the card "Ready for review". It stays where it is and
                                  its sessions stay open; only the user moves a card to Done (that closes its tabs).
   card link <id> "<label>" <url> add a link to the card's notes (skips duplicates)
@@ -48,6 +51,11 @@ even after the session closes or the card is Done; the user sees the result in t
 Links: while working on a card's task, whenever a URL comes up that the user will need to get back to for that task
 (Shopify admin page, Notion/Google doc, deploy/preview URL, Figma file, PR, dashboard, video), add it silently:
 `card link <id> "<short label>" <url>`. Only links the user will actually reopen. It skips duplicates. Don't announce it.
+
+Projects: the user groups cards into their own projects (a launch, a push) and filters the board by them. When the user
+says a task belongs to one ("this is for the offer launch"), add the card to it: `card new "<title>" <brand> --project "<name>"`
+or `card project <id> "<name>"`. Use an existing name from `card projects` when one fits; never create, rename or delete
+projects on your own beyond that.
 
 Studio board (plan + designs): a card may have a Studio board (`card list` shows `studio: <name>`): the user's plan for
 the task (sections, step boxes chained by arrows in order, notes on pictures/videos, links) on the same canvas as the
@@ -192,7 +200,19 @@ def main(a):
         for i, x in enumerate(st, 1): print(f'{i}. [{"x" if x.get("done") else " "}] {x.get("text","")}')
         if not st: print("(no steps)")
         return 0
-    if not a or a[0] not in ("list","start","new","done","link","studio","step"):
+    if a and a[0] == "projects":
+        b = json.load(open(DATA)); ps = b.get("projects") or []
+        if not ps: print("No projects yet."); return 0
+        for p in ps:
+            cs = [c for c in b.get("cards", []) if c.get("project") == p["id"]]
+            print(f'{p["name"]}  ({sum(c["status"] == "Done" for c in cs)}/{len(cs)} done)' + ('  [hidden]' if p.get("hidden") else ''))
+        return 0
+    pname = None
+    if "--project" in a:
+        i = a.index("--project")
+        if i + 1 >= len(a): print('usage: --project "<name>"'); return 1
+        pname = a[i + 1]; a = a[:i] + a[i + 2:]
+    if not a or a[0] not in ("list","start","new","done","link","studio","step","project"):
         print(__doc__.strip()); return 1
     if a[0] == "studio":
         if len(a) < 2: print("need a card id"); return 1
@@ -201,6 +221,15 @@ def main(a):
         fcntl.flock(lk, fcntl.LOCK_EX)
         b = json.load(open(DATA))
         b.setdefault("brands", []); cards = b.setdefault("cards", [])
+        def project_id(name):   # the user's project with that name (any case), made if missing
+            ps = b.setdefault("projects", [])
+            p = next((p for p in ps if p["name"].strip().lower() == name.strip().lower()), None)
+            if not p:
+                colors = ["#2f80ed","#e03e3e","#d9730d","#dfab01","#0f7b6c","#6940a5","#ad1a72","#64473a","#787774"]
+                used = {x.get("color") for x in ps}
+                p = {"id": "p" + hex(int(time.time()*1000))[2:], "name": name.strip(), "color": next((c for c in colors if c not in used), colors[len(ps) % len(colors)])}
+                ps.append(p)
+            return p["id"]
         if a[0] == "list":
             rank = {"Deep focus": 0, "Orchestrating": 1, "In progress": 1, "Next": 2}
             for c in sorted(cards, key=lambda c: (rank.get(c["status"], 3), c.get("brand",""))):
@@ -217,6 +246,7 @@ def main(a):
                 brand = m[0] if m else (b["brands"].append(brand) or brand)
             c = {"id": "c"+hex(int(time.time()*1000))[2:], "title": a[1], "brand": brand,
                  "status": "Deep focus" if focus else "Orchestrating", "order": -1, "notes": "", "steps": [], "created": int(time.time()*1000)}
+            if pname: c["project"] = project_id(pname)
             link(c)
             cards.append(c)
         elif a[0] == "link":
@@ -235,6 +265,12 @@ def main(a):
             while i < len(lines) and lines[i].startswith("- ["): i += 1
             lines.insert(i, f"- [{label}]({url})")
             c["notes"] = head + "**Links**\n" + "\n".join(lines)
+        elif a[0] == "project":
+            if len(a) < 3: print('usage: card project <id> "<name>"|none'); return 1
+            c = next((c for c in cards if c["id"] == a[1]), None)
+            if not c: print("no card", a[1]); return 1
+            if a[2].lower() == "none": c.pop("project", None)
+            else: c["project"] = project_id(a[2])
         elif a[0] == "step":
             usage = 'usage: card step <id> add "<text>" | done <n> | undo <n> | edit <n> "<text>" | rm <n> | set "<a>" "<b>" ...'
             if len(a) < 3: print(usage); return 1
@@ -270,6 +306,7 @@ def main(a):
         if a[0] == "step":
             for i, x in enumerate(c.get("steps") or [], 1): print(f'{i}. [{"x" if x.get("done") else " "}] {x.get("text","")}')
         elif a[0] == "link": print(f'linked on {c["id"]}: {a[2]}')
+        elif a[0] == "project": print(f'{c["id"]} -> ' + (f'project "{a[2]}"' if c.get("project") else 'no project') + f': {c["title"]}')
         elif a[0] == "done": print(f'{c["id"]} -> Ready for review: {c["title"]}\n  (it stays in {c["status"]} and this session stays open; the user moves it to Done)')
         else: print(f'{c["id"]} -> {c["status"]}: {c["title"]}')
     return 0

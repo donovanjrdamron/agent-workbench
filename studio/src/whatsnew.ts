@@ -6,6 +6,15 @@ export interface WhatsNew { id: string; date: string; items: string[] }
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: '2026-12-07',
+    date: 'Dec 7, 2026',
+    items: [
+      '**Studios.** The board menu (top left) lists your Studios (Work, Personal, a client...) on the left and that Studio\'s boards on the right.',
+      '**Use stays on until you say Done.** After **Use** on a web page you can still drag the board, hold Space to move around, pinch to zoom, and scroll past the page. The green bar at the top has **Done** (or press Esc).',
+      '**Rename and move boards.** Hover a board: the pencil renames it, the folder arrow moves it to another Studio (or type a new one). You can also drag a board onto a Studio. Double-click a Studio to rename it.',
+    ],
+  },
+  {
     id: '2026-12-05',
     date: 'Dec 5, 2026',
     items: ['**Find your exports.** Every export now says where it saved (your Downloads folder) and has a **Show in Finder** button that opens the folder with the file selected.'],

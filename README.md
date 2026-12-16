@@ -7,6 +7,8 @@ A local setup for running lots of Claude Code sessions at once without losing tr
 - **Wider card panel:** drag the card panel's left edge to make it wider. Every card opens at that width; double-click the edge to reset.
 - **Automations:** tell any agent "hit me back in 30 minutes" or "every weekday at 9, check …" and it sets it up itself (`card remind`). When it's due, the board resumes that agent's conversation in the background, so it keeps its context, even after the card is Done or the session is closed. Results land in the **Automations** tab and as a Mac notification; cards with something pending show a small clock. Pause, change the time, run now or delete from the tab.
 - **Notes:** a small button floating on the board; drag it anywhere. Click it for a notes workspace with tabs of pages you write in like Notion (markdown, `/` for headings, to-dos and more). Pages can sit inside other pages: type `/page`, use **+ Add a page inside**, or drag one onto another in the page list. Close tabs and the workspace whenever you like; your pages stay. Saved with the board (`notes.json`), so they're on your phone too.
+- **Projects:** your own groups of cards (a launch, a push), folded away behind a small **Projects ▾** chip until you want them. Open it to create, rename, recolor, hide or delete projects, drag cards onto one, and click one to see only its cards. Deleting a project keeps its cards. Agents add a card to one when you tell them to (`card new ... --project "<name>"`, `card project <id> "<name>"`). The brand filter is a dropdown next to it.
+- **Studio tab:** your Studio boards grouped by Studio, with chips to switch, rename boards and Studios inline, drag a board onto another Studio, and fold any section.
 - **Today's goal:** a line in the Next column. Cards above it are for today, cards below are for later.
 - **Search Done:** a search bar on the Done column. It finds titles, notes, links, steps, Studio boards and what you asked each session, and it tolerates typos.
 - **Live sessions on every card:**
@@ -59,7 +61,7 @@ The installer:
 |---|---|
 | `board` | open the work board |
 | `studio open [board]` | open Studio |
-| `card list` / `start <id> [focus]` / `new "<title>" <brand> [focus]` / `done <id>` / `link <id> "<label>" <url>` / `studio <id> [ads\|email\|web\|board]` | what Claude runs (you can too) |
+| `card list` / `start <id> [focus]` / `new "<title>" <brand> [focus]` / `done <id>` / `link <id> "<label>" <url>` / `project <id> "<name>"` / `projects` / `studio <id> [ads\|email\|web\|board]` | what Claude runs (you can too) |
 | `studio help` | everything agents can do with Studio |
 | `waiting` | sessions waiting on you |
 
