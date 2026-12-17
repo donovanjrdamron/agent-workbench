@@ -5,7 +5,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { coalesce, valid, duration, type Clip, type MediaInfo, type Project } from '../shared/timeline'
+import { coalesce, inOrder, valid, duration, type Clip, type MediaInfo, type Project } from '../shared/timeline'
 const run = promisify(execFile)
 const busy = new Map<string, Promise<void>>()
 async function once(file: string, work: () => Promise<void>) {
@@ -153,15 +153,18 @@ export function timeline(root: string, dir: string, id: string, source: string) 
     // Preserve the exact source when the only edits were splitting or joining an MP4.
     const ranges = changedRanges(layered ? read(path.join(folder, 'layers.json')) : [], p.layers ?? [])
     const changed = ranges.length > 0
-    if (!changed && duration(p.clips) === m.frames && /\.mp4$/i.test(file)) return file
+    if (!changed && inOrder(p.clips) && duration(p.clips) === m.frames && /\.mp4$/i.test(file)) return file
     const dest = path.join(folder, 'export-' + rev + '.mp4')
     await once(dest, async () => {
       const tmp = path.join(folder, 'export-' + rev + '.tmp.mp4')
       const keep = p.clips.map((c) => 'between(n,' + c.start + ',' + (c.end - 1) + ')').join('+')
-      const overlay = tmp + '.stream'
+      const overlay = tmp + '.stream',
+        full = tmp + '.full.mp4'
+      // clips moved out of source order can't be picked with one select: each is cut on its own and joined in order
+      const ordered = inOrder(p.clips)
       try {
-        const select = `select='${keep}',setpts=N/(${m.rate}*TB)`
-        const video = ['-map', '0:v:0', '-vf', select]
+        const select = ordered ? `select='${keep}',setpts=N/(${m.rate}*TB)` : 'null'
+        let video = ['-map', '0:v:0', '-vf', select]
         if (changed) {
           await overlayStream(folder, p.layers ?? [], assets, m, overlay, ranges)
           const when = ranges
@@ -186,6 +189,22 @@ export function timeline(root: string, dir: string, id: string, source: string) 
             '-map',
             '[out]',
           )
+        }
+        if (!ordered) {
+          let src = file
+          if (changed) {
+            // the text goes over the whole source first, so it stays with its frames wherever they move
+            await ff(['-i', file, ...video, '-r', m.rate, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10', '-pix_fmt', 'yuv420p', full])
+            src = full
+          }
+          // half a frame early, so the seek lands on the clip's first frame and not the one before
+          const inputs = p.clips.flatMap((c) => ['-ss', String(Math.max(0, (c.start - 0.5) / m.fps)), '-i', src])
+          const graph =
+            p.clips.map((c, i) => `[${i + 1}:v:0]trim=end_frame=${c.end - c.start},setpts=PTS-STARTPTS[v${i}]`).join(';') +
+            ';' +
+            p.clips.map((_, i) => `[v${i}]`).join('') +
+            `concat=n=${p.clips.length}:v=1:a=0[vout]`
+          video = [...inputs, '-filter_complex', graph, '-map', '[vout]']
         }
         const args = [
           '-i',
@@ -241,7 +260,7 @@ export function timeline(root: string, dir: string, id: string, source: string) 
         if (Number(stdout.trim()) !== duration(p.clips)) throw Error('Frame count mismatch on export')
         fs.renameSync(tmp, dest)
       } finally {
-        for (const f of [tmp, overlay]) fs.rmSync(f, { force: true })
+        for (const f of [tmp, overlay, full]) fs.rmSync(f, { force: true })
       }
     })
     return dest

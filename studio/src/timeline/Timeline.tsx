@@ -5,6 +5,7 @@ type Edit = { clips: Clip[]; layers: Layer[] }
 import { useEffect, useRef, useState } from 'react'
 import {
   join,
+  move,
   clamp,
   duration,
   layout,
@@ -382,6 +383,16 @@ function Cut({ project, info, videos, assets, layered }: Data & { videos: Item[]
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      // ⌥← / ⌥→ moves the selected clip one place earlier or later in the cut
+      if (e.altKey && !e.metaKey && !e.ctrlKey && tab !== 'Text' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !dragging.current) {
+        const to = selected + (e.key === 'ArrowLeft' ? -1 : 1)
+        if (to >= 0 && to < clips.length) {
+          const next = move(clips, selected, to)
+          commit(next, layout(next)[to].from)
+        }
+        e.preventDefault()
+        return
+      }
       if (
         e.altKey ||
         e.target instanceof HTMLTextAreaElement ||

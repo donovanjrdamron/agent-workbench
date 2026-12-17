@@ -388,11 +388,17 @@ export function layerSpans(layers: Layer[], clips: Clip[]) {
   const rows = layout(clips)
   return layers
     .flatMap((l) => {
-      const spans = rows.filter((c) => c.start < l.end && c.end > l.start)
-      if (!spans.length) return []
-      const a = spans[0],
-        b = spans.at(-1)!
-      return [{ l, from: a.from + Math.max(0, l.start - a.start), to: b.to - Math.max(0, b.end - l.end) }]
+      // the layer's source frames, wherever those clips now sit in the cut (a moved clip takes its text with it)
+      const out: { l: Layer; from: number; to: number }[] = []
+      for (const c of rows) {
+        if (!(c.start < l.end && c.end > l.start)) continue
+        const from = c.from + Math.max(0, l.start - c.start),
+          to = c.to - Math.max(0, c.end - l.end),
+          last = out.at(-1)
+        if (last && last.to === from) last.to = to
+        else out.push({ l, from, to })
+      }
+      return out
     })
     .sort((a, b) => a.from - b.from)
 }

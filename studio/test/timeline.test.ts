@@ -68,3 +68,21 @@ describe('Source waveform', () => {
     expect(peakBetween(peaks, 0, 0.01)).toBe(1)
   })
 })
+
+import { move, inOrder, trim as trimClip, valid as validClips } from '../shared/timeline'
+describe('Moving clips', () => {
+  const cut = [{ start: 0, end: 10 }, { start: 20, end: 30 }, { start: 40, end: 50 }]
+  it('puts a clip anywhere in the cut and keeps it valid', () => {
+    const m = move(cut, 2, 0)
+    expect(m).toEqual([{ start: 40, end: 50 }, { start: 0, end: 10 }, { start: 20, end: 30 }])
+    expect(validClips(m, 100)).toBe(true)
+    expect(inOrder(m)).toBe(false)
+    expect(move(cut, 1, 1)).toBe(cut)
+  })
+  it('stops a moved clip trimming into footage another clip uses', () => {
+    const m = move(cut, 2, 0)
+    expect(trimClip(m, 0, 'start', -30, 100)[0].start).toBe(30)
+    expect(trimClip(m, 0, 'end', 30, 100)[0].end).toBe(80)
+    expect(trimClip(m, 1, 'end', 30, 100)[1].end).toBe(20)
+  })
+})

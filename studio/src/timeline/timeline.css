@@ -425,6 +425,11 @@
 .tl-clip.chosen {
   box-shadow: inset 0 0 0 2px white;
 }
+.tl-clip.moving {
+  background: #fff3;
+  box-shadow: inset 0 0 0 2px white, 0 6px 18px #0009;
+  cursor: grabbing;
+}
 .tl-handle {
   width: 8px;
   background: #fff;

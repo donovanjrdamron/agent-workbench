@@ -47,9 +47,10 @@ export function valid(clips: Clip[], frames: number) {
         Number.isSafeInteger(c.end) &&
         c.start >= 0 &&
         c.end <= frames &&
-        c.end > c.start &&
-        (!i || clips[i - 1].end <= c.start),
-    )
+        c.end > c.start,
+    ) &&
+    // any order, but no source frame plays twice
+    [...clips].sort((a, b) => a.start - b.start).every((c, i, s) => !i || s[i - 1].end <= c.start)
   )
 }
 export function split(clips: Clip[], frame: number) {
@@ -75,13 +76,26 @@ export function ripple(clips: Clip[], a: number, b: number) {
   return out
 }
 export function trim(clips: Clip[], i: number, edge: 'start' | 'end', delta: number, frames: number) {
-  const c = clips[i]
+  const c = clips[i],
+    others = clips.filter((_, j) => j !== i)
+  // a trim stops at the nearest other clip in the source, wherever that clip sits in the cut (no frame plays twice)
   const v =
     edge === 'start'
-      ? clamp(c.start + delta, clips[i - 1]?.end ?? 0, c.end - 1)
-      : clamp(c.end + delta, c.start + 1, clips[i + 1]?.start ?? frames)
+      ? clamp(c.start + delta, Math.max(0, ...others.filter((o) => o.end <= c.start).map((o) => o.end)), c.end - 1)
+      : clamp(c.end + delta, c.start + 1, Math.min(frames, ...others.filter((o) => o.start >= c.end).map((o) => o.start)))
   return v === c[edge] ? clips : clips.map((x, j) => (j === i ? { ...c, [edge]: v } : x))
 }
+
+/** Move clip `from` so it plays at position `to` in the cut. */
+export function move(clips: Clip[], from: number, to: number) {
+  to = clamp(to, 0, clips.length - 1)
+  if (from === to || from < 0 || from >= clips.length) return clips
+  const out = clips.filter((_, j) => j !== from)
+  out.splice(to, 0, clips[from])
+  return out
+}
+/** The clips still play in source order (the fast export path). */
+export const inOrder = (clips: Clip[]) => clips.every((c, i) => !i || clips[i - 1].end <= c.start)
 
 /** No source gap is ever filled implicitly. */
 export function join(clips: Clip[], index: number) {

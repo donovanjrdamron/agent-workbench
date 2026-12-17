@@ -1,7 +1,7 @@
 import { peakBetween } from './engine'
 import type { Layer } from '../../shared/layers'
 import { useRef, useLayoutEffect, useState, useEffect } from 'react'
-import { clamp, duration, layout, locate, trim, type Clip, type MediaInfo } from '../../shared/timeline'
+import { clamp, duration, layout, locate, move as moveClip, trim, type Clip, type MediaInfo } from '../../shared/timeline'
 type Props = {
   spans: { l: Layer; from: number; to: number }[]
   active: string
@@ -46,7 +46,8 @@ export function Track({
     [width, setWidth] = useState(0),
     [left, setLeft] = useState(0),
     [image, setImage] = useState<HTMLImageElement>()
-  const [drag, setDrag] = useState<{ clips: Clip[]; frame: number; diff: number } | null>(null)
+  // a trim (diff = frames changed) or a clip being moved (at = where it would land)
+  const [drag, setDrag] = useState<{ clips: Clip[]; frame: number; diff: number; at?: number } | null>(null)
   const view = drag?.clips ?? clips,
     rows = layout(view),
     fps = info.fps
@@ -221,7 +222,21 @@ export function Track({
     let edit: typeof drag = null
     if (!edge) seek(i == null ? at(base) : clamp(at(base), rows[i].from, rows[i].to - 1), i)
     else seek(frame, selected)
+    // dragging a clip (not its edges) moves it to another place in the cut; a plain click still just seeks
+    const grab = i == null || edge ? 0 : at(base) - rows[i].from
+    let moving = false
     const move = (v: PointerEvent) => {
+      if (!edge && i != null && (moving || Math.abs(v.clientX - base) > 4)) {
+        moving = true
+        const others = layout(clips.filter((_, j) => j !== i)),
+          len = clips[i].end - clips[i].start,
+          mid = at(v.clientX) - grab + len / 2
+        const to = others.filter((o) => (o.from + o.to) / 2 < mid).length
+        const next = moveClip(clips, i, to)
+        edit = { clips: next, frame: layout(next)[to].from, diff: to === i ? 0 : 1, at: to }
+        setDrag(edit)
+        return
+      }
       if (!edge) {
         seek(at(v.clientX))
         return
@@ -240,14 +255,15 @@ export function Track({
       window.removeEventListener('pointercancel', finish)
       dragging.current = false
       setDrag(null)
-      if (edit && v.type !== 'pointercancel' && edit.diff) commit(edit.clips, edge === 'start' ? edit.frame : edit.frame - 1)
+      if (edit && v.type !== 'pointercancel' && edit.diff) commit(edit.clips, edit.at != null || edge === 'start' ? edit.frame : edit.frame - 1)
       else if (edge) seek(frame, selected)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', finish)
     window.addEventListener('pointercancel', finish)
   }
-  const c = rows[selected]
+  const chosen = drag?.at ?? selected,
+    c = drag?.at != null ? undefined : rows[selected]
   return (
     <div className="tl-scroll" ref={scroll} onScroll={(e) => setLeft(e.currentTarget.scrollLeft)}>
       <div
@@ -261,7 +277,7 @@ export function Track({
           const caption = l.kind === 'caption'
           return (
             <button
-              key={l.id}
+              key={l.id + ':' + from}
               className={
                 'tl-cue ' +
                 (caption ? 'caption ' : 'title ') +
@@ -296,7 +312,7 @@ export function Track({
         {rows.map((r) => (
           <div
             key={r.i}
-            className={'tl-clip' + (r.i === selected ? ' chosen' : '')}
+            className={'tl-clip' + (r.i === chosen ? ' chosen' : '') + (drag?.at === r.i ? ' moving' : '')}
             data-index={r.i}
             style={{ top, height: clipHeight, left: 24 + r.from * scale, width: (r.to - r.from) * scale }}
             onPointerDown={(e) => pointer(e, r.i)}
@@ -313,7 +329,7 @@ export function Track({
             />
           ))}
         <div className="tl-needle" style={{ left: x }}>
-          {drag && (
+          {drag && drag.at == null && (
             <b>
               {drag.diff > 0 ? '+' : ''}
               {drag.diff}f
